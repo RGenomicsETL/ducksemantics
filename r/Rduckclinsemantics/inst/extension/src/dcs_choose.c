@@ -3,8 +3,10 @@
  *
  * The reply is constrained to exactly one element of `choices`, so the result
  * is always a value the caller listed. dcs_choose_stats returns the same
- * decision with its token counts, timings and rates. Runtime settings are read
- * once per query: dcs_context_tokens, dcs_threads, dcs_gpu_layers.
+ * decision with its token counts, timings and rates, and
+ * dcs_choose_probabilities returns the probability of every choice. Runtime
+ * settings are read once per query: dcs_context_tokens, dcs_threads,
+ * dcs_gpu_layers.
  */
 #include "dcs_llm.h"
 #include "duckdb_extension.h"
@@ -30,6 +32,7 @@ static const char *stats_names[STATS_FIELD_COUNT] = {
     "total_seconds", "prefill_tokens_per_second", "decode_tokens_per_second"};
 
 static char stats_tag;
+static char probability_tag;
 
 static double monotonic_seconds(void) {
     struct timespec t;
@@ -159,8 +162,12 @@ static void choose_bind(duckdb_bind_info info) {
 
 static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
     const dcs_llm_options *options = duckdb_scalar_function_get_bind_data(info);
-    bool profiled = duckdb_scalar_function_get_extra_info(info) == &stats_tag;
+    void *tag = duckdb_scalar_function_get_extra_info(info);
+    bool profiled = tag == &stats_tag;
+    bool scored = tag == &probability_tag;
     duckdb_vector fields[STATS_FIELD_COUNT];
+    double probabilities[DCS_MAX_CHOICES];
+    idx_t scored_entries = 0;
     duckdb_vector model_vector = duckdb_data_chunk_get_vector(input, 0);
     duckdb_vector prompt_vector = duckdb_data_chunk_get_vector(input, 1);
     duckdb_vector choices_vector = duckdb_data_chunk_get_vector(input, 2);
@@ -202,6 +209,9 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
             if (profiled) {
                 for (unsigned f = 0; f < STATS_FIELD_COUNT; f++) set_null(fields[f], row);
             }
+            if (scored) {
+                ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] = (duckdb_list_entry) {scored_entries, 0};
+            }
             continue;
         }
         list = lists[row];
@@ -231,6 +241,33 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
         if (!llm) {
             duckdb_scalar_function_set_error(info, error);
             return;
+        }
+        if (scored) {
+            /* One map entry per choice, in the order the caller listed them. */
+            duckdb_vector entry, keys;
+            double *values;
+            if (dcs_llm_choice_probabilities(llm, duckdb_string_t_data(&prompts[row]),
+                                             duckdb_string_t_length(prompts[row]), choices, lengths,
+                                             (size_t)list.length, probabilities, NULL, error) != 0) {
+                duckdb_scalar_function_set_error(info, error);
+                return;
+            }
+            if (duckdb_list_vector_reserve(output, scored_entries + list.length) != DuckDBSuccess) {
+                duckdb_scalar_function_set_error(info, "out of memory for choice probabilities");
+                return;
+            }
+            entry = duckdb_list_vector_get_child(output);
+            keys = duckdb_struct_vector_get_child(entry, 0);
+            values = duckdb_vector_get_data(duckdb_struct_vector_get_child(entry, 1));
+            for (idx_t i = 0; i < list.length; i++) {
+                duckdb_vector_assign_string_element_len(keys, scored_entries + i, choices[i], lengths[i]);
+                values[scored_entries + i] = probabilities[i];
+            }
+            ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] =
+                (duckdb_list_entry) {scored_entries, list.length};
+            scored_entries += list.length;
+            duckdb_list_vector_set_size(output, scored_entries);
+            continue;
         }
         chosen = dcs_llm_choose(llm, duckdb_string_t_data(&prompts[row]), duckdb_string_t_length(prompts[row]),
                                 choices, lengths, (size_t)list.length, &stats, error);
@@ -306,7 +343,7 @@ static duckdb_state register_variant(duckdb_connection connection, const char *n
     duckdb_scalar_function_set_function(function, choose);
     duckdb_scalar_function_set_extra_info(function, tag, NULL);
     /* Timings differ between calls, so DuckDB must not fold or reuse them. */
-    if (tag) duckdb_scalar_function_set_volatile(function);
+    if (tag == &stats_tag) duckdb_scalar_function_set_volatile(function);
     status = duckdb_register_scalar_function(connection, function);
     duckdb_destroy_scalar_function(&function);
     return status;
@@ -317,17 +354,22 @@ duckdb_state dcs_register_choose(duckdb_connection connection) {
     duckdb_logical_type list = text ? duckdb_create_list_type(text) : NULL;
     duckdb_logical_type integer = duckdb_create_logical_type(DUCKDB_TYPE_INTEGER);
     duckdb_logical_type stats = text ? stats_type(text) : NULL;
+    duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
+    duckdb_logical_type scores = text && real ? duckdb_create_map_type(text, real) : NULL;
     duckdb_state status = DuckDBError;
-    if (list && integer && stats &&
+    if (list && integer && stats && scores &&
         register_setting(connection, integer, "dcs_context_tokens", 4096,
                          "Context window, in tokens, of models opened by dcs_ functions; rounded up to a multiple of 256") &&
         register_setting(connection, integer, "dcs_threads", 0,
                          "CPU threads per model; 0 uses half of the hardware threads") &&
         register_setting(connection, integer, "dcs_gpu_layers", 0,
                          "Model layers offloaded to a GPU backend; 0 runs on CPU") &&
-        register_variant(connection, "dcs_choose", text, list, text, NULL) == DuckDBSuccess) {
-        status = register_variant(connection, "dcs_choose_stats", text, list, stats, &stats_tag);
+        register_variant(connection, "dcs_choose", text, list, text, NULL) == DuckDBSuccess &&
+        register_variant(connection, "dcs_choose_stats", text, list, stats, &stats_tag) == DuckDBSuccess) {
+        status = register_variant(connection, "dcs_choose_probabilities", text, list, scores, &probability_tag);
     }
+    if (scores) duckdb_destroy_logical_type(&scores);
+    if (real) duckdb_destroy_logical_type(&real);
     if (stats) duckdb_destroy_logical_type(&stats);
     if (integer) duckdb_destroy_logical_type(&integer);
     if (list) duckdb_destroy_logical_type(&list);

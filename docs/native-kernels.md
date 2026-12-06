@@ -33,6 +33,7 @@ Run the commands in this reference from the repository root.
 | `dcs_generate_stats(path VARCHAR, prompt VARCHAR, max_tokens INTEGER[, prefill_batch_size INTEGER])` | Output text, token counts, timing boundaries and rates in a scalar `STRUCT` |
 | `dcs_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
 | `dcs_choose(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The one element of `choices` a local chat model selects, as `VARCHAR` |
+| `dcs_choose_probabilities(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The probability of every element of `choices`, as `MAP(VARCHAR, DOUBLE)` |
 | `dcs_choose_stats(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The same decision with token counts, timings and rates in a scalar `STRUCT` |
 
 ```sql
@@ -91,6 +92,41 @@ so that consecutive rows share the instruction.
 
 A query reads the settings when it is planned. A model opened under different
 settings is a second loaded copy.
+
+### Choice probabilities
+
+`dcs_choose_probabilities(path, prompt, choices)` returns a
+`MAP(VARCHAR, DOUBLE)` with one entry per choice, in the listed order. The
+value is the probability that the reply is that choice: the sum, over every
+token sequence that spells it, of the model's token probabilities, restricted
+at each step to the tokens that keep the reply inside `choices`.
+
+```sql
+SELECT dcs_choose_probabilities('medgemma-2-E4B-it-Q4_K_M.gguf',
+  'You label clinical case text for one phenotype. Phenotype: Seizure (HP:0001250). '
+  || 'Answer present if the patient has it, absent if the text excludes it in the patient, '
+  || 'family if only a relative has it, not_mentioned otherwise. Reply with the label only.'
+  || chr(10) || chr(10)
+  || 'Case text: Adult with progressive ataxia and peripheral neuropathy. Mother had epilepsy.',
+  ['present', 'absent', 'family', 'not_mentioned']) AS p;
+```
+
+```
+{present=0.00012290081642750528, absent=0.7608987168828559, family=0.00014041082404723634, not_mentioned=0.23879071278885455}
+```
+
+The correct label here is `family`, which this model gives 0.0001. On the same
+prompt Qwen3-4B-Instruct-2507 gives `family` 0.999996. The values are the
+model's own distribution over the listed strings. They are not calibrated: a
+value near one says the model is certain, not that it is right. Compare them
+with labelled rows before using a threshold.
+
+A token path is dropped once its probability falls below 1e-4, and at most
+256 reply tokens are evaluated for one row, so the values sum to one minus the
+dropped mass. `dcs_choose` follows the most probable token at each step; when
+a choice spans several tokens, its answer can differ from the most probable
+choice in this map. NULL handling, errors, settings and KV reuse are those of
+`dcs_choose`.
 
 ### Speed measurements
 

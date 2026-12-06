@@ -31,3 +31,31 @@ FROM runs;
 SELECT CASE WHEN bool_and(s.reused_tokens > 0) FILTER (WHERE i > 0)
   THEN true ELSE error('dcs_choose_stats reuses the shared instruction prefix') END
 FROM runs;
+-- Probabilities: one entry per choice in the listed order, each in [0, 1],
+-- summing to at most one, with the largest on the choice dcs_choose returns.
+CREATE TABLE scored AS
+SELECT i, dcs_choose(getvariable('model'), 'Is ' || q || '? Answer yes or no.', ['yes', 'no']) AS choice,
+       dcs_choose_probabilities(getvariable('model'), 'Is ' || q || '? Answer yes or no.', ['yes', 'no']) AS p
+FROM (VALUES (1, 'water wet'), (2, 'fire cold'), (3, NULL)) t(i, q) ORDER BY i;
+SELECT CASE WHEN bool_and(map_keys(p) = ['yes', 'no']
+  AND list_min(map_values(p)) >= 0 AND list_max(map_values(p)) <= 1
+  AND list_sum(map_values(p)) BETWEEN 0.99 AND 1.000001
+  AND p[choice] = list_max(map_values(p))) AND count(*) = 2
+  THEN true ELSE error('dcs_choose_probabilities is a distribution over the choices') END
+FROM scored WHERE i < 3;
+SELECT CASE WHEN (SELECT p IS NULL AND choice IS NULL FROM scored WHERE i = 3)
+  AND (SELECT p['yes'] FROM scored WHERE i = 1) > 0.5 AND (SELECT p['no'] FROM scored WHERE i = 2) > 0.5
+  THEN true ELSE error('dcs_choose_probabilities follows the evidence and keeps NULL') END;
+-- A choice that is a prefix of another keeps its own mass.
+SELECT CASE WHEN map_keys(p) = ['yes', 'yes_probably', 'no'] AND list_sum(map_values(p)) BETWEEN 0.99 AND 1.000001
+  AND p['yes'] > p['yes_probably']
+  THEN true ELSE error('dcs_choose_probabilities with a choice that prefixes another') END
+FROM (SELECT dcs_choose_probabilities(getvariable('model'), 'Is water wet? Answer yes or no.', ['yes', 'yes_probably', 'no']) AS p);
+-- Token paths below 1e-4 are dropped, so a single choice holds one minus that mass.
+SELECT CASE WHEN map_keys(p) = ['only'] AND p['only'] BETWEEN 0.999 AND 1
+  THEN true ELSE error('a single choice holds nearly all the probability') END
+FROM (SELECT dcs_choose_probabilities(getvariable('model'), 'x', ['only']) AS p);
+-- Scoring leaves the model reusable and deterministic.
+SELECT CASE WHEN dcs_choose_probabilities(getvariable('model'), 'Is water wet? Answer yes or no.', ['yes', 'no'])
+  = (SELECT p FROM scored WHERE i = 1)
+  THEN true ELSE error('dcs_choose_probabilities is repeatable') END;

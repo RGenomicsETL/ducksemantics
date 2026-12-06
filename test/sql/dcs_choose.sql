@@ -25,3 +25,11 @@ SELECT CASE WHEN bool_and(has_side_effects) FILTER (WHERE function_name = 'dcs_c
   AND NOT bool_or(has_side_effects) FILTER (WHERE function_name = 'dcs_choose')
   THEN true ELSE error('only dcs_choose_stats is volatile') END
 FROM duckdb_functions() WHERE function_name IN ('dcs_choose', 'dcs_choose_stats');
+SELECT CASE WHEN dcs_choose_probabilities(NULL, 'x', ['a', 'b']) IS NULL
+  AND dcs_choose_probabilities('/no/model.gguf', NULL, ['a']) IS NULL
+  AND dcs_choose_probabilities('/no/model.gguf', 'x', NULL) IS NULL
+  AND typeof(dcs_choose_probabilities(NULL, NULL, NULL)) = 'MAP(VARCHAR, DOUBLE)'
+  THEN true ELSE error('dcs_choose_probabilities NULL propagation and type') END;
+SELECT CASE WHEN count(*) FILTER (WHERE dcs_choose_probabilities(NULL, text, ['a']) IS NULL) = 3
+  THEN true ELSE error('dcs_choose_probabilities NULL lanes') END
+FROM (VALUES ('a'), ('b'), (NULL)) t(text);

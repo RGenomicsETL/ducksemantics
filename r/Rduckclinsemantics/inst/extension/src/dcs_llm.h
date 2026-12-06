@@ -49,6 +49,20 @@ void dcs_llm_close(dcs_llm *llm);
 int dcs_llm_choose(dcs_llm *llm, const char *prompt, size_t prompt_len, const char *const *choices,
                    const size_t *choice_len, size_t n_choices, dcs_llm_stats *stats, char *error);
 
+/* Fills `probabilities[i]` with the probability that the reply is
+ * `choices[i]`: the sum, over every token sequence that spells the choice, of
+ * the model's token probabilities restricted at each step to tokens that keep
+ * the reply inside `choices`. Returns 0, or -1 with `error` filled.
+ *
+ * A token path is dropped once its probability falls below 1e-4, and at most
+ * 256 reply tokens are evaluated, so the values sum to 1 minus the dropped
+ * mass. In `stats`, generated_tokens and decode_tokens both count the reply
+ * tokens evaluated. Prompt evaluation and KV reuse are those of
+ * dcs_llm_choose. */
+int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt_len, const char *const *choices,
+                                 const size_t *choice_len, size_t n_choices, double *probabilities,
+                                 dcs_llm_stats *stats, char *error);
+
 #ifdef __cplusplus
 }
 #endif

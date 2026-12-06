@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -29,6 +30,7 @@ struct dcs_llm {
     std::string chat_template;
     std::string bos;
     std::vector<llama_token> cached; // prompt tokens held in sequence 0
+    std::vector<std::string> pieces; // text of every vocabulary token, built on first use
     uint32_t threads = 0;
     std::mutex lock;
 };
@@ -164,8 +166,17 @@ int settled_choice(const std::vector<std::string> &choices, const std::string &t
     return found;
 }
 
-int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::string> &choices, dcs_llm_stats *stats) {
-    const std::vector<llama_token> tokens = tokenize(llm, render_user_turn(llm, prompt));
+struct prefilled {
+    std::vector<llama_token> tokens; // the rendered prompt
+    size_t shared;                   // leading tokens served from the KV cache
+    double seconds;
+    uint64_t digest;
+};
+
+// Evaluates the prompt, reusing whole cached blocks, and leaves the logits
+// that start the reply.
+prefilled prefill(dcs_llm &llm, const std::string &prompt, const std::vector<std::string> &choices) {
+    std::vector<llama_token> tokens = tokenize(llm, render_user_turn(llm, prompt));
     const size_t n = tokens.size();
     const size_t window = llama_n_ctx(llm.context);
     size_t longest = 0;
@@ -196,6 +207,21 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
     const double prefill_seconds = seconds_since(clock);
     const uint64_t digest = logits_digest(llm);
     llm.cached = tokens;
+    return {std::move(tokens), shared, prefill_seconds, digest};
+}
+
+int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::string> &choices, dcs_llm_stats *stats) {
+    const prefilled start = prefill(llm, prompt, choices);
+    const std::vector<llama_token> &tokens = start.tokens;
+    const size_t n = tokens.size();
+    const size_t shared = start.shared;
+    const double prefill_seconds = start.seconds;
+    const uint64_t digest = start.digest;
+    llama_memory_t memory = llama_get_memory(llm.context);
+    size_t longest = 0;
+    for (const std::string &choice : choices) {
+        longest = std::max(longest, choice.size());
+    }
 
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler *grammar = llama_sampler_init_grammar(llm.vocab, choice_grammar(choices).c_str(), "root");
@@ -212,7 +238,7 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
     std::vector<llama_token> generated(tokens);
     uint64_t sampled = 0;
     int chosen = -1;
-    clock = std::chrono::steady_clock::now();
+    const auto clock = std::chrono::steady_clock::now();
     try {
         while (reply.size() <= longest) {
             const llama_token token = llama_sampler_sample(sampler, llm.context, -1);
@@ -267,6 +293,171 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
         throw std::runtime_error("the model reply matched no choice");
     }
     return chosen;
+}
+
+// A token path is not expanded below this probability, and at most this many
+// reply tokens are evaluated; the mass left out is missing from the result.
+constexpr double min_path_probability = 1e-4;
+constexpr size_t max_path_evaluations = 256;
+
+struct candidate {
+    llama_token token;
+    double probability;
+};
+
+struct exploration {
+    dcs_llm &llm;
+    const std::vector<std::string> &choices;
+    std::vector<llama_token> path; // prompt tokens, then the reply so far
+    size_t prompt_tokens;
+    size_t evaluations = 0;
+    double *probabilities;
+};
+
+const std::string &piece_of(dcs_llm &llm, llama_token token) {
+    if (llm.pieces.empty()) {
+        const int32_t n = llama_vocab_n_tokens(llm.vocab);
+        llm.pieces.resize((size_t)n);
+        for (int32_t t = 0; t < n; t++) {
+            char piece[256];
+            const int32_t length = llama_token_to_piece(llm.vocab, t, piece, (int32_t)sizeof piece, 0, false);
+            if (length > 0) {
+                llm.pieces[(size_t)t].assign(piece, (size_t)length);
+            }
+        }
+    }
+    return llm.pieces[(size_t)token];
+}
+
+// Tokens the choice grammar allows after reply `text`, with the probability
+// of each under the model's distribution restricted to those tokens.
+std::vector<candidate> allowed_tokens(exploration &walk, const std::string &text) {
+    const float *logits = llama_get_logits_ith(walk.llm.context, -1);
+    const int32_t n = llama_vocab_n_tokens(walk.llm.vocab);
+    std::vector<const std::string *> open;
+    bool complete = false;
+    for (const std::string &choice : walk.choices) {
+        if (choice == text) {
+            complete = true;
+        } else if (choice.compare(0, text.size(), text) == 0) {
+            open.push_back(&choice);
+        }
+    }
+    std::vector<candidate> allowed;
+    double top = 0;
+    for (int32_t t = 0; t < n; t++) {
+        bool ok = false;
+        if (llama_vocab_is_eog(walk.llm.vocab, t)) {
+            ok = complete;
+        } else {
+            const std::string &piece = piece_of(walk.llm, t);
+            for (size_t i = 0; !ok && !piece.empty() && i < open.size(); i++) {
+                ok = open[i]->compare(text.size(), piece.size(), piece) == 0;
+            }
+        }
+        if (ok) {
+            if (allowed.empty() || logits[t] > top) {
+                top = logits[t];
+            }
+            allowed.push_back({t, (double)logits[t]});
+        }
+    }
+    double total = 0;
+    for (candidate &c : allowed) {
+        c.probability = std::exp(c.probability - top);
+        total += c.probability;
+    }
+    for (candidate &c : allowed) {
+        c.probability /= total;
+    }
+    return allowed;
+}
+
+// Adds to each choice the probability of every token path that spells it,
+// starting from reply `text`, whose logits are current.
+void explore(exploration &walk, const std::string &text, double mass) {
+    const std::vector<candidate> allowed = allowed_tokens(walk, text);
+    llama_memory_t memory = llama_get_memory(walk.llm.context);
+    for (const candidate &c : allowed) {
+        const double path_mass = mass * c.probability;
+        const bool ends = llama_vocab_is_eog(walk.llm.vocab, c.token);
+        const std::string next = ends ? text : text + piece_of(walk.llm, c.token);
+        const int settled = ends ? -1 : settled_choice(walk.choices, next);
+        if (ends || settled >= 0) {
+            for (size_t i = 0; i < walk.choices.size(); i++) {
+                if (walk.choices[i] == next) {
+                    walk.probabilities[i] += path_mass;
+                }
+            }
+            continue;
+        }
+        if (path_mass < min_path_probability || walk.evaluations >= max_path_evaluations) {
+            continue;
+        }
+        const size_t position = walk.path.size();
+        if (!llama_memory_seq_rm(memory, 0, (llama_pos)position, -1)) {
+            throw std::runtime_error("the model cannot rewind its context to score choices");
+        }
+        walk.path.push_back(c.token);
+        evaluate(walk.llm, walk.path, position, position + 1);
+        walk.evaluations++;
+        explore(walk, next, path_mass);
+        walk.path.pop_back();
+    }
+}
+
+void choice_probabilities(dcs_llm &llm, const std::string &prompt, const std::vector<std::string> &choices,
+                          double *probabilities, dcs_llm_stats *stats) {
+    const prefilled start = prefill(llm, prompt, choices);
+    llama_memory_t memory = llama_get_memory(llm.context);
+    exploration walk{llm, choices, start.tokens, start.tokens.size(), 0, probabilities};
+    std::fill(probabilities, probabilities + choices.size(), 0.0);
+    const auto clock = std::chrono::steady_clock::now();
+    try {
+        explore(walk, std::string(), 1.0);
+    } catch (...) {
+        llm.cached.clear();
+        llama_memory_clear(memory, true);
+        throw;
+    }
+    // Summing normalised path masses can overshoot one by a rounding error.
+    for (size_t i = 0; i < choices.size(); i++) {
+        probabilities[i] = std::min(probabilities[i], 1.0);
+    }
+    // Keep only the prompt in the cache.
+    if (walk.evaluations && !llama_memory_seq_rm(memory, 0, (llama_pos)walk.prompt_tokens, -1)) {
+        llama_memory_clear(memory, true);
+        llm.cached.clear();
+    }
+    if (stats) {
+        stats->prompt_tokens = walk.prompt_tokens;
+        stats->reused_tokens = start.shared;
+        stats->generated_tokens = walk.evaluations;
+        stats->decode_tokens = walk.evaluations;
+        stats->threads = llm.threads;
+        stats->logits_digest = start.digest;
+        stats->prefill_seconds = start.seconds;
+        stats->decode_seconds = seconds_since(clock);
+    }
+}
+
+std::vector<std::string> checked_choices(const char *const *choices, const size_t *choice_len, size_t n_choices) {
+    std::vector<std::string> options;
+    if (n_choices == 0) {
+        throw std::runtime_error("choices must not be empty");
+    }
+    for (size_t i = 0; i < n_choices; i++) {
+        if (choice_len[i] == 0) {
+            throw std::runtime_error("a choice must not be an empty string");
+        }
+        options.emplace_back(choices[i], choice_len[i]);
+        for (size_t j = 0; j < i; j++) {
+            if (options[j] == options[i]) {
+                throw std::runtime_error("choices must be distinct");
+            }
+        }
+    }
+    return options;
 }
 
 } // namespace
@@ -340,23 +531,25 @@ void dcs_llm_close(dcs_llm *llm) {
 int dcs_llm_choose(dcs_llm *llm, const char *prompt, size_t prompt_len, const char *const *choices,
                    const size_t *choice_len, size_t n_choices, dcs_llm_stats *stats, char *error) {
     try {
-        std::vector<std::string> options;
-        if (n_choices == 0) {
-            throw std::runtime_error("choices must not be empty");
-        }
-        for (size_t i = 0; i < n_choices; i++) {
-            if (choice_len[i] == 0) {
-                throw std::runtime_error("a choice must not be an empty string");
-            }
-            options.emplace_back(choices[i], choice_len[i]);
-            for (size_t j = 0; j < i; j++) {
-                if (options[j] == options[i]) {
-                    throw std::runtime_error("choices must be distinct");
-                }
-            }
-        }
+        const std::vector<std::string> options = checked_choices(choices, choice_len, n_choices);
         std::lock_guard<std::mutex> guard(llm->lock);
         return choose(*llm, std::string(prompt, prompt_len), options, stats);
+    } catch (const std::exception &e) {
+        set_error(error, e.what());
+    } catch (...) {
+        set_error(error, "unknown model runtime error");
+    }
+    return -1;
+}
+
+int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt_len, const char *const *choices,
+                                 const size_t *choice_len, size_t n_choices, double *probabilities,
+                                 dcs_llm_stats *stats, char *error) {
+    try {
+        const std::vector<std::string> options = checked_choices(choices, choice_len, n_choices);
+        std::lock_guard<std::mutex> guard(llm->lock);
+        choice_probabilities(*llm, std::string(prompt, prompt_len), options, probabilities, stats);
+        return 0;
     } catch (const std::exception &e) {
         set_error(error, e.what());
     } catch (...) {
