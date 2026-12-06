@@ -9,6 +9,32 @@ queries over append-only statements. `LOAD` creates them in the in-memory
 The same files run without the extension: read them with the DuckDB CLI in
 that order, starting with `sql/catalog.sql`.
 
+## Installing the macros on a connection
+
+`dcs_macro_definitions()` returns every macro as a statement that creates it
+as a `TEMP` macro: `install_order`, `name` and `sql`. `TEMP` macros belong to
+one connection, are called without the `dcs.` qualifier, and write nothing to
+a database file. A read-only instance has no `dcs` catalog, so there the
+`TEMP` macros are the way to use them.
+
+With the DuckDB CLI, write the statements once and read them on the connection
+that needs the macros:
+
+```sql
+LOAD 'build/duckclinsemantics.duckdb_extension';
+COPY (SELECT sql || ';' FROM dcs_macro_definitions() ORDER BY install_order)
+  TO 'dcs_macros.sql' (HEADER false, QUOTE '', ESCAPE '');
+.read dcs_macros.sql
+SELECT dcs_normalize('Tonic--Clonic') AS text;
+```
+
+|     text     |
+|--------------|
+| tonic clonic |
+
+In R, `dcs_install_macros(conn)` runs the same statements on a DBI connection.
+Run either once for each connection.
+
 ## Text
 
 | Macro | Result |

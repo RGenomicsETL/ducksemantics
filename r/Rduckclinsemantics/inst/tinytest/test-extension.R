@@ -58,4 +58,36 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Rduckclinsemantics::dcs_init(conn)
     expect_true(DBI::dbExistsTable(conn, "semantic_nodes"))
   })
+  local({
+    conn <- Rduckclinsemantics::dcs_connect()
+    on.exit(DBI::dbDisconnect(conn, shutdown = TRUE))
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT dcs.dcs_normalize('Tonic--Clonic') AS text")$text, "tonic clonic")
+    expect_error(DBI::dbGetQuery(conn, "SELECT dcs_normalize('a')"))
+    installed <- Rduckclinsemantics::dcs_install_macros(conn)
+    expect_true(all(c("dcs_normalize", "dcs_annotate", "dcs_as_of",
+                      "dcs_semsql_resolve") %in% installed))
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT dcs_normalize('Tonic--Clonic') AS text")$text, "tonic clonic")
+    expect_equal(DBI::dbGetQuery(conn, paste(
+      "SELECT count(*) AS n FROM duckdb_functions()",
+      "WHERE database_name = 'temp' AND function_name LIKE 'dcs_%'"))$n,
+      length(installed))
+    expect_identical(Rduckclinsemantics::dcs_install_macros(conn), installed)
+  })
+  local({
+    # A read-only database has no dcs catalog; TEMP macros still install.
+    path <- tempfile(fileext = ".duckdb")
+    on.exit(unlink(path))
+    conn <- Rduckclinsemantics::dcs_connect(dbdir = path, extension = FALSE)
+    DBI::dbExecute(conn, "CREATE TABLE aliases AS SELECT 'N:1' AS node_id, 'b c' AS alias")
+    DBI::dbDisconnect(conn, shutdown = TRUE)
+    conn <- Rduckclinsemantics::dcs_connect(dbdir = path, read_only = TRUE)
+    on.exit(DBI::dbDisconnect(conn, shutdown = TRUE), add = TRUE, after = FALSE)
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT count(*) AS n FROM duckdb_functions() WHERE database_name = 'dcs'")$n, 0)
+    Rduckclinsemantics::dcs_install_macros(conn)
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT node_id FROM dcs_annotate('a B  c', 'aliases')")$node_id, "N:1")
+  })
 }

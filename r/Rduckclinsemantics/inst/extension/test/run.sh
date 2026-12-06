@@ -117,6 +117,18 @@ else
     failed=1
 fi
 
+# The exported TEMP macro statements install and work in a read-only instance.
+if printf "LOAD '%s';\nCOPY (SELECT sql || ';' FROM dcs_macro_definitions() ORDER BY install_order) TO '%s' (HEADER false, QUOTE '', ESCAPE '');\n" \
+        "$extension" "$work/macros.sql" | "$duckdb" -unsigned -bail >/dev/null 2>&1 &&
+    output=$(printf "LOAD '%s';\n.read %s\nSELECT count(*) > 0 AND count(*) = (SELECT count(*) FROM dcs_macro_definitions()) FROM duckdb_functions() WHERE database_name = 'temp' AND function_name LIKE 'dcs_%%';\nSELECT dcs_normalize('A--B');\nSELECT count(*) FROM dcs_text_tokens('a b c');\nCREATE TEMP TABLE al AS SELECT 'N:1' AS node_id, 'b c' AS alias;\nSELECT node_id FROM dcs_annotate('a B  c', 'al');\n" \
+        "$extension" "$work/macros.sql" | "$duckdb" -unsigned -bail -noheader -list -readonly "$work/dcs.db" 2>&1) &&
+    [ "$(printf '%s' "$output" | tr '\n' '|')" = 'true|a b|3|N:1' ]; then
+    echo "ok   TEMP macros from dcs_macro_definitions() in a read-only instance"
+else
+    echo "FAIL TEMP macros from dcs_macro_definitions() in a read-only instance: $output"
+    failed=1
+fi
+
 # Cases over the real Mondo SemanticSQL database.
 if [ -n "${DCS_SEMSQL_MONDO:-}" ]; then
     if [ -f "$DCS_SEMSQL_MONDO" ]; then

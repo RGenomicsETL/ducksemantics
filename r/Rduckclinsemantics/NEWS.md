@@ -8,6 +8,13 @@
   `dcs_threads` and `dcs_gpu_layers`.
 - Add `dcs_choose_stats()`, which returns the decision with prompt, reused,
   prefill and decode token counts, phase timings and rates.
+- Loading the extension creates SQL macros in the in-memory `dcs` catalog:
+  `dcs_semsql_*` over an attached SemanticSQL ontology, `dcs_normalize()`,
+  `dcs_text_tokens()` and `dcs_annotate()` for lexical annotation, and
+  `dcs_as_of()` and `dcs_changed_between()` over append-only statements.
+- Add `dcs_macro_definitions()` and `dcs_install_macros()`, which install the
+  same macros as connection-local `TEMP` macros, including in a read-only
+  database.
 - Bundle a pinned llama.cpp as the model runtime for `dcs_choose()`. Installing
   from source needs a C++17 compiler and cmake.
 - Build the extension for the stable C extension ABI 1.5.6; it loads in DuckDB
