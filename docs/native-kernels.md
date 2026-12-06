@@ -11,41 +11,41 @@ runs on the vendored llama.cpp runtime, which is C++17 and is reached only
 through the C header `src/dcs_llm.h`.
 
 Relational work stays in SQL, model kernels run in the extension, and the
-`ducksemantics` R package owns schemas, writes, and provider protocols.
+`Rduckclinsemantics` R package owns schemas, writes, and provider protocols.
 Run the commands in this reference from the repository root.
 
 ## Functions
 
 | Function | Returns |
 |---|---|
-| `gguf_header(path)` | version, tensor and metadata counts, alignment, data offset, file and tensor bytes |
-| `gguf_metadata(path)` | one row per key: `key`, `value_type`, `array_type`, `array_length`, scalar `value` as text |
-| `gguf_metadata_array(path, key)` | one row per array element: `array_index`, `value` (e.g. a tokenizer vocabulary) |
-| `gguf_tensors(path)` | `tensor_index`, `name`, `ggml_type`, `ggml_type_id`, `dims`, `n_elements`, `file_offset`, `n_bytes` |
-| `gguf_tensor_values(path, tensor, first_element, count)` | scalar `FLOAT[]` slice |
-| `gguf_tensor_matvec(path, tensor, x FLOAT[])` | scalar `FLOAT[]` matrix-vector product |
-| `semantic_maxsim(query FLOAT[][], document FLOAT[][])` | ColBERT late-interaction score: the sum over query tokens of the best dot product with any document token |
-| `semantic_tokenize(path VARCHAR, text VARCHAR, add_special BOOLEAN)` | `INTEGER[]` token ids |
-| `semantic_detokenize(path VARCHAR, ids INTEGER[])` | UTF-8 `VARCHAR` |
-| `semantic_embed(path VARCHAR, text VARCHAR, task VARCHAR, dimensions INTEGER, normalize BOOLEAN)` | EmbeddingGemma `FLOAT[]` |
-| `semantic_colbert_encode(path VARCHAR, text VARCHAR, role VARCHAR)` | L2-normalized token vectors as `FLOAT[][]`; role is `'query'` or `'document'` |
-| `semantic_generate(path VARCHAR, prompt VARCHAR, max_tokens INTEGER)` | Greedy LFM2-MoE output as UTF-8 `VARCHAR` |
-| `semantic_generate_stats(path VARCHAR, prompt VARCHAR, max_tokens INTEGER[, prefill_batch_size INTEGER])` | Output text, token counts, timing boundaries and rates in a scalar `STRUCT` |
-| `semantic_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
+| `dcs_gguf_header(path)` | version, tensor and metadata counts, alignment, data offset, file and tensor bytes |
+| `dcs_gguf_metadata(path)` | one row per key: `key`, `value_type`, `array_type`, `array_length`, scalar `value` as text |
+| `dcs_gguf_metadata_array(path, key)` | one row per array element: `array_index`, `value` (e.g. a tokenizer vocabulary) |
+| `dcs_gguf_tensors(path)` | `tensor_index`, `name`, `ggml_type`, `ggml_type_id`, `dims`, `n_elements`, `file_offset`, `n_bytes` |
+| `dcs_gguf_tensor_values(path, tensor, first_element, count)` | scalar `FLOAT[]` slice |
+| `dcs_gguf_tensor_matvec(path, tensor, x FLOAT[])` | scalar `FLOAT[]` matrix-vector product |
+| `dcs_maxsim(query FLOAT[][], document FLOAT[][])` | ColBERT late-interaction score: the sum over query tokens of the best dot product with any document token |
+| `dcs_tokenize(path VARCHAR, text VARCHAR, add_special BOOLEAN)` | `INTEGER[]` token ids |
+| `dcs_detokenize(path VARCHAR, ids INTEGER[])` | UTF-8 `VARCHAR` |
+| `dcs_embed(path VARCHAR, text VARCHAR, task VARCHAR, dimensions INTEGER, normalize BOOLEAN)` | EmbeddingGemma `FLOAT[]` |
+| `dcs_colbert_encode(path VARCHAR, text VARCHAR, role VARCHAR)` | L2-normalized token vectors as `FLOAT[][]`; role is `'query'` or `'document'` |
+| `dcs_generate(path VARCHAR, prompt VARCHAR, max_tokens INTEGER)` | Greedy LFM2-MoE output as UTF-8 `VARCHAR` |
+| `dcs_generate_stats(path VARCHAR, prompt VARCHAR, max_tokens INTEGER[, prefill_batch_size INTEGER])` | Output text, token counts, timing boundaries and rates in a scalar `STRUCT` |
+| `dcs_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
 | `dcs_choose(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The one element of `choices` a local chat model selects, as `VARCHAR` |
 | `dcs_choose_stats(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The same decision with token counts, timings and rates in a scalar `STRUCT` |
 
 ```sql
-LOAD 'build/ducksemantics.duckdb_extension';
-SELECT ggml_type, count(*), sum(n_bytes) FROM gguf_tensors('model.gguf') GROUP BY ALL;
-SELECT value FROM gguf_metadata_array('model.gguf', 'tokenizer.ggml.tokens') LIMIT 5;
-SELECT semantic_maxsim([[1, 0], [0, 1]], [[0.5, 0.5], [1, 0]]);  -- 1.5
+LOAD 'build/duckclinsemantics.duckdb_extension';
+SELECT ggml_type, count(*), sum(n_bytes) FROM dcs_gguf_tensors('model.gguf') GROUP BY ALL;
+SELECT value FROM dcs_gguf_metadata_array('model.gguf', 'tokenizer.ggml.tokens') LIMIT 5;
+SELECT dcs_maxsim([[1, 0], [0, 1]], [[0.5, 0.5], [1, 0]]);  -- 1.5
 ```
 
 The GGUF reader memory-maps the file and validates every length, count,
 offset and alignment before use. It never decodes payloads eagerly. An unknown
 ggml type id is listed with a NULL type name and byte size instead of failing.
-`semantic_maxsim` uses raw dot products: pass L2-normalized vectors for cosine
+`dcs_maxsim` uses raw dot products: pass L2-normalized vectors for cosine
 MaxSim. Its reduction order is fixed and the build disables FMA contraction,
 so scores are bit-identical across runs and CPUs. Empty or NULL matrices give
 NULL; mismatched widths or NULL tokens raise errors.
@@ -155,7 +155,7 @@ options to the llama.cpp build. x86-64 builds assume AVX2.
 
 ## ColBERT encoder
 
-`semantic_colbert_encode` runs the closed LFM2.5-ColBERT-350M CPU profile:
+`dcs_colbert_encode` runs the closed LFM2.5-ColBERT-350M CPU profile:
 16 layers, 1,024 hidden channels, centered gated short convolutions,
 bidirectional GQA attention with QK RMSNorm and NeoX RoPE, SwiGLU, final
 RMSNorm, and a 128-dimensional token projection. It adds `[Q] ` or `[D] `
@@ -166,9 +166,9 @@ All retained vectors are L2-normalized. Empty text and invalid roles raise
 errors; NULL scalar arguments propagate NULL.
 
 ```sql
-SELECT semantic_maxsim(
-  semantic_colbert_encode('colbert.gguf', 'BRCA1 breast cancer', 'query'),
-  semantic_colbert_encode('colbert.gguf', 'BRCA1 variant interpretation', 'document')
+SELECT dcs_maxsim(
+  dcs_colbert_encode('colbert.gguf', 'BRCA1 breast cancer', 'query'),
+  dcs_colbert_encode('colbert.gguf', 'BRCA1 variant interpretation', 'document')
 );
 ```
 
@@ -234,8 +234,8 @@ scores divided by their sum plus `1e-6`. The output projection is tied to the
 mapped token embeddings.
 
 ```sql
-SELECT semantic_generate('lfm2moe.gguf', 'The first ten prime numbers are', 32);
-SELECT semantic_next_token_logits('lfm2moe.gguf', 'Answer: ', [32, 33, 34, 35]);
+SELECT dcs_generate('lfm2moe.gguf', 'The first ten prime numbers are', 32);
+SELECT dcs_next_token_logits('lfm2moe.gguf', 'Answer: ', [32, 33, 34, 35]);
 ```
 
 Raw-prompt semantics match `Rbebelm::bebel_generate`: BOS is added and supplied
@@ -315,7 +315,7 @@ for Gemma. LFM control/user-defined literals are atomic regardless of this flag.
 Gemma replaces ASCII spaces with U+2581 and adds no dummy leading space.
 Tokenization does not truncate, pad, format chat prompts, or add retrieval
 prefixes. For raw ColBERT tokenization, callers supply `[Q] ` or `[D] `
-explicitly; `semantic_colbert_encode` owns retrieval prefixes, query padding,
+explicitly; `dcs_colbert_encode` owns retrieval prefixes, query padding,
 document truncation and punctuation filtering.
 
 LFM decoding follows Rbebelm's byte-character inverse, including representable
@@ -348,7 +348,7 @@ pinned checksums, and writes `src/tokenizer_unicode.h`. These are development
 inputs, not build or runtime dependencies.
 
 ```sh
-Rscript scripts/audit_tokenizer.R build/ducksemantics.duckdb_extension
+Rscript scripts/audit_tokenizer.R build/duckclinsemantics.duckdb_extension
 ```
 
 The installed Rbebelm 0.3.6.0.1.0 oracle, through DuckDB R 1.5.5 on R 4.6.0,
@@ -393,7 +393,7 @@ fixtures are produced by `test/make_tokenizer_fixtures.c` through `make fixtures
 
 ## EmbeddingGemma encoder
 
-`semantic_embed` implements Rbebelm's EmbeddingGemma-300M forward pass for the
+`dcs_embed` implements Rbebelm's EmbeddingGemma-300M forward pass for the
 `gemma-embedding` GGUF profile with Q8_0/F32 weights: 24 bidirectional layers,
 768 hidden values, three 256-wide query heads and one KV head, GeGLU, and RMS
 norms using the stored gains. Five symmetric local-attention layers (radius
@@ -402,7 +402,7 @@ are 10,000/1,000,000. Pooling averages all retained tokens, including BOS/EOS;
 two linear heads project 768 → 3,072 → 768, without an intervening activation.
 
 ```sql
-SELECT semantic_embed('/root/bebelm/embeddinggemma-300M-Q8_0.gguf',
+SELECT dcs_embed('/root/bebelm/embeddinggemma-300M-Q8_0.gguf',
                       'BRCA1 c.5266dup variant interpretation',
                       'retrieval_query', 256, true);
 ```
@@ -449,7 +449,7 @@ order. AVX2/FMA dispatch accelerates that arithmetic; the portable path uses
 Matrix work is tiled over 32 tokens. The encoder is single-threaded.
 
 ```sh
-Rscript scripts/audit_embeddinggemma.R build/ducksemantics.duckdb_extension
+Rscript scripts/audit_embeddinggemma.R build/duckclinsemantics.duckdb_extension
 OPENBLAS_NUM_THREADS=1 taskset -c 10 Rscript scripts/audit_embeddinggemma.R --benchmark
 ```
 
@@ -504,7 +504,7 @@ its bidirectional encoder path. `lfm2_prefill_scalar()` is the independent
 per-token oracle. The default is declared as `LFM2_PREFILL_BATCH` in
 `src/lfm2.h`; `lfm2_generate_batch()` provides explicit control.
 
-`semantic_generate_stats()` performs one generation per input row and returns
+`dcs_generate_stats()` performs one generation per input row and returns
 its text and metrics together. Its three-argument overload uses the default;
 the fourth argument selects the prefill chunk size. Both generation SQL
 functions are volatile. To extract several fields without repeated model
@@ -512,7 +512,7 @@ calls, materialize the result:
 
 ```sql
 WITH run AS MATERIALIZED (
-  SELECT semantic_generate_stats('lfm2moe.gguf', 'Name one DNA repair gene.', 32, 16) AS result
+  SELECT dcs_generate_stats('lfm2moe.gguf', 'Name one DNA repair gene.', 32, 16) AS result
 )
 SELECT result.text, result.prefill_seconds, result.decode_tokens_per_second FROM run;
 ```
@@ -547,7 +547,7 @@ the SQL metric contracts independently of the weight-free ABI suite:
 make prefill-test LFM2_MODEL=/path/to/LFM2.5-8B-A1B-Q4_K_M.gguf
 make prefill-bench LFM2_MODEL=/path/to/LFM2.5-8B-A1B-Q4_K_M.gguf
 make prefill-sanitize LFM2_MODEL=/path/to/LFM2.5-8B-A1B-Q4_K_M.gguf
-DUCKSEMANTICS_GENERATE_MODEL=/path/to/LFM2.5-8B-A1B-Q4_K_M.gguf \
+DCS_GENERATE_MODEL=/path/to/LFM2.5-8B-A1B-Q4_K_M.gguf \
   Rscript scripts/audit_prefill_stats.R
 ```
 
@@ -586,7 +586,7 @@ run. Results are in `build/prefill-audit/benchmark-packed.txt` and
 ## Build and test
 
 ```sh
-make           # build/ducksemantics.duckdb_extension (C compiler + POSIX sh only)
+make           # build/duckclinsemantics.duckdb_extension (C compiler + POSIX sh only)
 make test      # C-generated fixtures; SQL assertions and expected errors on the DuckDB CLI
 make sanitize  # the same suite against an ASan/UBSan build of the extension
 make fuzz      # 20,000 mutations per seed through the reader, under ASan/UBSan
@@ -635,12 +635,12 @@ GGML/FP16 notices are in `src/quant.LICENSE`.
 ### SQL validation surface
 
 Both functions are scalars returning `FLOAT[]`, registered together by
-`ducksemantics_register_quant()`:
+`dcs_register_quant()`:
 
 ```sql
-SELECT gguf_tensor_values('model.gguf', 'token_embd.weight',
+SELECT dcs_gguf_tensor_values('model.gguf', 'token_embd.weight',
                           0::UBIGINT, 16::UBIGINT);
-SELECT gguf_tensor_matvec('model.gguf', 'blk.0.attn_q.weight',
+SELECT dcs_gguf_tensor_matvec('model.gguf', 'blk.0.attn_q.weight',
                           [/* dim[0] f32 activations */]::FLOAT[]);
 ```
 
@@ -726,7 +726,7 @@ Q8_0. All rows passed; the largest error/bound ratio was **0.179762**.
 Bebelm's Rust Q4_K/Q6_K block grouping is the arithmetic reference for the
 K dots. Its activation convention differs from GGML (positive scale and
 half-away rounding), and its Q8_0 matvec uses unquantized f32 activations.
-Thus `gguf_tensor_matvec` bit equality to bebelm is not promised. The installed
+Thus `dcs_gguf_tensor_matvec` bit equality to bebelm is not promised. The installed
 Rbebelm exports no raw dot/matvec/dequant operation; a direct comparison
 through its R API remains unverified. Other-platform execution and SIMD
 implementations are also unverified.

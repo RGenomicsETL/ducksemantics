@@ -14,7 +14,7 @@ case $tokenizer in
     /*) ;;
     *) tokenizer=$root/$tokenizer ;;
 esac
-work=$(mktemp -d "${TMPDIR:-/tmp}/ducksemantics-test.XXXXXX") || exit 1
+work=$(mktemp -d "${TMPDIR:-/tmp}/duckclinsemantics-test.XXXXXX") || exit 1
 trap 'rm -rf "$work"' 0
 trap 'exit 130' INT
 trap 'exit 143' TERM

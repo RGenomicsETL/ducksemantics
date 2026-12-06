@@ -98,21 +98,21 @@ static void detokenize_sql(duckdb_function_info info, duckdb_data_chunk input, d
     }
 }
 
-duckdb_state semantic_register_tokenizers(duckdb_connection con) {
+duckdb_state dcs_register_tokenizers(duckdb_connection con) {
     duckdb_logical_type string = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
     duckdb_logical_type boolean = duckdb_create_logical_type(DUCKDB_TYPE_BOOLEAN);
     duckdb_logical_type integer = duckdb_create_logical_type(DUCKDB_TYPE_INTEGER);
     duckdb_logical_type list = duckdb_create_list_type(integer);
     duckdb_scalar_function encode = duckdb_create_scalar_function();
     duckdb_scalar_function decode = duckdb_create_scalar_function();
-    duckdb_scalar_function_set_name(encode, "semantic_tokenize");
+    duckdb_scalar_function_set_name(encode, "dcs_tokenize");
     duckdb_scalar_function_add_parameter(encode, string);
     duckdb_scalar_function_add_parameter(encode, string);
     duckdb_scalar_function_add_parameter(encode, boolean);
     duckdb_scalar_function_set_return_type(encode, list);
     duckdb_scalar_function_set_function(encode, tokenize_sql);
     duckdb_scalar_function_set_volatile(encode);
-    duckdb_scalar_function_set_name(decode, "semantic_detokenize");
+    duckdb_scalar_function_set_name(decode, "dcs_detokenize");
     duckdb_scalar_function_add_parameter(decode, string);
     duckdb_scalar_function_add_parameter(decode, list);
     duckdb_scalar_function_set_return_type(decode, string);

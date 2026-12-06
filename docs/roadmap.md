@@ -1,4 +1,4 @@
-# DuckSemantics roadmap
+# DuckClinSemantics roadmap
 
 This roadmap describes candidate work. The native-kernel reference documents
 only implemented and verified behavior.
@@ -48,5 +48,5 @@ An encoder with a decision head can place EmbeddingGemma and ColBERT-backed
 results behind the same typed receipts. Retrieval scores remain ranking signals,
 not evidence authority. VariantStoryBench continues to own evaluation.
 
-Model weights are caller-supplied. DuckSemantics does not bundle or download
+Model weights are caller-supplied. DuckClinSemantics does not bundle or download
 them automatically.

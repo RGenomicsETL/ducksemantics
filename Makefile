@@ -1,8 +1,8 @@
-# DuckSemantics: DuckDB extension over the stable C API (v1.5.6), so one
+# DuckClinSemantics: DuckDB extension over the stable C API (v1.5.6), so one
 # artifact loads in DuckDB 1.5.6 and later. The extension code is C; the model
 # runtime is the vendored llama.cpp, built with CMake and a C++17 compiler and
 # reached only through src/dcs_llm.h.
-EXTENSION     = ducksemantics
+EXTENSION     = duckclinsemantics
 VERSION       = $(shell sed -n 's/^version:[[:space:]]*//p' description.yml)
 ABI_VERSION   = v1.5.6
 DUCKDB       ?= duckdb
@@ -142,7 +142,7 @@ build/lfm2_prefill_test: test/lfm2_prefill_test.c src/lfm2.c src/quant.c src/tok
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -o $@ test/lfm2_prefill_test.c src/lfm2.c src/quant.c src/tokenizer.c src/gguf.c $(LDLIBS)
 
 # Model-backed parity and timing stay separate from the weight-free ABI suite.
-LFM2_MODEL ?= $(DUCKSEMANTICS_GENERATE_MODEL)
+LFM2_MODEL ?= $(DCS_GENERATE_MODEL)
 prefill-test: build/lfm2_prefill_test
 	build/lfm2_prefill_test "$(LFM2_MODEL)" parity
 prefill-bench: build/lfm2_prefill_test
@@ -232,7 +232,7 @@ quant-oracle: build/oracle/ggml.so build/oracle/test_ggml
 
 # The source package is self-contained after bootstrap; installation never
 # reaches into the repository or downloads a model.
-R_PACKAGE = r/ducksemantics
+R_PACKAGE = r/Rduckclinsemantics
 R_BUILD = build/r
 R_LIB = $(abspath $(R_BUILD)/library)
 
@@ -245,18 +245,18 @@ r-sync-check:
 
 r-build: r-bootstrap
 	@mkdir -p $(R_BUILD)
-	rm -f $(R_BUILD)/ducksemantics_*.tar.gz
+	rm -f $(R_BUILD)/Rduckclinsemantics_*.tar.gz
 	cd $(R_BUILD) && R CMD build ../../$(R_PACKAGE)
 
 r-install: r-build
 	@mkdir -p $(R_LIB)
-	R CMD INSTALL --library=$(R_LIB) $(R_BUILD)/ducksemantics_*.tar.gz
+	R CMD INSTALL --library=$(R_LIB) $(R_BUILD)/Rduckclinsemantics_*.tar.gz
 
 r-test: r-install
-	R_LIBS=$(R_LIB) Rscript -e 'tinytest::test_package("ducksemantics")'
+	R_LIBS=$(R_LIB) Rscript -e 'tinytest::test_package("Rduckclinsemantics")'
 
 r-check: r-build
-	cd $(R_BUILD) && R CMD check --no-manual --no-build-vignettes ducksemantics_*.tar.gz
+	cd $(R_BUILD) && R CMD check --no-manual --no-build-vignettes Rduckclinsemantics_*.tar.gz
 
 package-readme: r-install
 	cd $(R_PACKAGE) && R_LIBS=$(R_LIB) Rscript tools/render-readme.R

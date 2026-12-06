@@ -1,13 +1,13 @@
 # Reproduce the Mondo subset from the exact upstream release bytes.
 # DisMech's file is distributed verbatim at the declared commit.
-source("r/ducksemantics/R/graph.R")
+source("r/Rduckclinsemantics/R/graph.R")
 input <- "build/sources/mondo-v2026-10-06.obo"
 upstream_sha256 <- "2631e8e165d41def1a46749adb1ce0a336c8aba7f6bc0978729592cee8fed60b"
 stopifnot(identical(digest::digest(file = input, algo = "sha256"), upstream_sha256))
 lines <- readLines(input, warn = FALSE, encoding = "UTF-8")
-stanzas <- ducksemantics_obo_term_stanzas(lines)
-ids <- vapply(stanzas, ducksemantics_obo_first, "", tag = "id")
-replacements <- vapply(stanzas, ducksemantics_obo_first, "", tag = "replaced_by")
+stanzas <- dcs_obo_term_stanzas(lines)
+ids <- vapply(stanzas, dcs_obo_first, "", tag = "id")
+replacements <- vapply(stanzas, dcs_obo_first, "", tag = "replaced_by")
 obsolete <- which(startsWith(ids, "MONDO:") & !is.na(replacements) &
                     startsWith(replacements, "MONDO:"))[[1L]]
 selected <- unique(c("MONDO:0007947", ids[[obsolete]], replacements[[obsolete]]))
@@ -16,7 +16,7 @@ stopifnot(!anyNA(match(selected, ids)))
 header <- lines[seq_len(which(lines == "[Term]")[[1L]] - 1L)]
 # Keep only release-identifying header fields in the compact subset.
 header <- header[grepl("^(format-version|data-version|ontology):", header)]
-output <- "r/ducksemantics/inst/extdata/mondo-subset.obo"
+output <- "r/Rduckclinsemantics/inst/extdata/mondo-subset.obo"
 writeLines(c(header, "", unlist(lapply(keep, function(x) c("[Term]", x, "")))),
            output, useBytes = TRUE)
 release <- data.frame(
@@ -37,6 +37,6 @@ release <- data.frame(
   stringsAsFactors = FALSE
 )
 stopifnot(identical(digest::digest(file =
-  "r/ducksemantics/inst/extdata/dismech-marfan.yaml", algo = "sha256"), release$sha256[[2L]]))
-write.csv(release, "r/ducksemantics/inst/extdata/source-releases.csv", row.names = FALSE)
+  "r/Rduckclinsemantics/inst/extdata/dismech-marfan.yaml", algo = "sha256"), release$sha256[[2L]]))
+write.csv(release, "r/Rduckclinsemantics/inst/extdata/source-releases.csv", row.names = FALSE)
 cat("Mondo subset:", paste(selected, collapse = ", "), "\n")

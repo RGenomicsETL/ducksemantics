@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 audit_lfm2moe <- function(path = "/root/bebelm/LFM2.5-8B-A1B-Q4_K_M.gguf",
-                         extension = "build/ducksemantics.duckdb_extension", reuse_native = FALSE) {
+                         extension = "build/duckclinsemantics.duckdb_extension", reuse_native = FALSE) {
     runner <- normalizePath("build/lfm2_oracle", mustWork = TRUE)
     outdir <- "build/lfm2moe-audit"
     promptdir <- file.path(outdir, "prompts")
@@ -79,7 +79,7 @@ audit_lfm2moe <- function(path = "/root/bebelm/LFM2.5-8B-A1B-Q4_K_M.gguf",
             stop("greedy token sequences differ")
         }
         checks$sql_elapsed[i] <- system.time(actual <- DBI::dbGetQuery(con,
-            "SELECT semantic_generate(?, ?, 32) AS text", params = list(path, prompts[i]))$text[[1L]])[["elapsed"]]
+            "SELECT dcs_generate(?, ?, 32) AS text", params = list(path, prompts[i]))$text[[1L]])[["elapsed"]]
         checks$sql_equal[i] <- identical(actual, expected$text)
         cat(sprintf("prompt=%d tokens=%d ids_equal=%s sql_equal=%s\n", i, checks$tokens[i],
                     checks$ids_equal[i], checks$sql_equal[i]))
@@ -88,14 +88,14 @@ audit_lfm2moe <- function(path = "/root/bebelm/LFM2.5-8B-A1B-Q4_K_M.gguf",
     }
     # Requested ids retain their order and duplicates; empty requests are typed empty lists.
     options <- c(0L, 16L, 124900L, 124901L, 127999L)
-    one <- DBI::dbGetQuery(con, "SELECT semantic_next_token_logits(?, ?, ?::INTEGER[]) AS v",
+    one <- DBI::dbGetQuery(con, "SELECT dcs_next_token_logits(?, ?, ?::INTEGER[]) AS v",
                            params = list(path, prompts[1L], list(options)))$v[[1L]]
-    reversed <- DBI::dbGetQuery(con, "SELECT semantic_next_token_logits(?, ?, ?::INTEGER[]) AS v",
+    reversed <- DBI::dbGetQuery(con, "SELECT dcs_next_token_logits(?, ?, ?::INTEGER[]) AS v",
                                 params = list(path, prompts[1L], list(rev(options))))$v[[1L]]
     stopifnot(identical(one, rev(reversed)), length(one) == 5L, all(is.finite(one)))
-    duplicate <- DBI::dbGetQuery(con, "SELECT semantic_next_token_logits(?, ?, [16,16]) AS v",
+    duplicate <- DBI::dbGetQuery(con, "SELECT dcs_next_token_logits(?, ?, [16,16]) AS v",
                                 params = list(path, prompts[1L]))$v[[1L]]
-    empty <- DBI::dbGetQuery(con, "SELECT semantic_next_token_logits(?, ?, []::INTEGER[]) AS v",
+    empty <- DBI::dbGetQuery(con, "SELECT dcs_next_token_logits(?, ?, []::INTEGER[]) AS v",
                             params = list(path, prompts[1L]))$v[[1L]]
     stopifnot(identical(duplicate, rep(one[2L], 2L)), length(empty) == 0L)
     write.table(checks, file.path(outdir, "verification.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)
@@ -116,6 +116,6 @@ if (sys.nframe() == 0L) {
     reuse_native <- "--reuse-native" %in% args
     args <- args[args != "--reuse-native"]
     path <- if (length(args) > 0L) args[[1L]] else "/root/bebelm/LFM2.5-8B-A1B-Q4_K_M.gguf"
-    extension <- if (length(args) > 1L) args[[2L]] else "build/ducksemantics.duckdb_extension"
+    extension <- if (length(args) > 1L) args[[2L]] else "build/duckclinsemantics.duckdb_extension"
     audit_lfm2moe(path, extension, reuse_native)
 }

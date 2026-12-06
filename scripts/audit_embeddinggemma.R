@@ -7,7 +7,7 @@ args <- args[!args %in% c("--benchmark", "--summary")]
 tasks <- c("retrieval_query", "retrieval_document", "question_answering", "fact_verification",
   "classification", "clustering", "semantic_similarity", "code_retrieval", "summarization", "raw")
 dimensions <- c(768L, 512L, 256L, 128L)
-extension <- normalizePath(if (length(args) > 0L) args[[1L]] else "build/ducksemantics.duckdb_extension")
+extension <- normalizePath(if (length(args) > 0L) args[[1L]] else "build/duckclinsemantics.duckdb_extension")
 path <- normalizePath(if (length(args) >= 2L) args[[2L]] else "/root/bebelm/embeddinggemma-300M-Q8_0.gguf")
 out_dir <- if (length(args) >= 3L) args[[3L]] else "build/embeddinggemma-audit"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -116,8 +116,8 @@ if (benchmark_only) {
   # Fresh inputs ensure every row runs a forward pass; loading is outside the timer.
   bench <- corpus[seq_len(198L), ]
   dbWriteTable(con, "bench", bench)
-  sql <- sprintf("SELECT semantic_embed(%s,text,'retrieval_query',768,true) AS v FROM bench", quoted_path)
-  invisible(dbGetQuery(con, sprintf("SELECT semantic_embed(%s,'warmup','raw',768,true)", quoted_path)))
+  sql <- sprintf("SELECT dcs_embed(%s,text,'retrieval_query',768,true) AS v FROM bench", quoted_path)
+  invisible(dbGetQuery(con, sprintf("SELECT dcs_embed(%s,'warmup','raw',768,true)", quoted_path)))
   tokens <- sum(vapply(bench$text, function(text)
     length(embeddinggemma_tokenize(model, text, task = "retrieval_query")$ids), 0L))
   times <- replicate(3L, system.time(dbGetQuery(con, sql))[c("user.self", "sys.self", "elapsed")])
@@ -141,7 +141,7 @@ if (benchmark_only) {
     jobs$task <- task
     dbWriteTable(con, "jobs", jobs, overwrite = TRUE)
     elapsed <- system.time(sql_result <- dbGetQuery(con, sprintf(
-      "SELECT id, dimensions, normalize, semantic_embed(%s,text,task,dimensions,normalize) AS v FROM jobs",
+      "SELECT id, dimensions, normalize, dcs_embed(%s,text,task,dimensions,normalize) AS v FROM jobs",
       quoted_path)))[["elapsed"]]
     cat(sprintf("C task=%s rows=%d elapsed=%.3f\n", task, nrow(sql_result), elapsed)); flush.console()
     for (dim in dimensions) for (norm in c(FALSE, TRUE)) {

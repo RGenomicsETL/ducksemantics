@@ -130,7 +130,7 @@ static void quant_sql(duckdb_function_info info, duckdb_data_chunk input,
     }
 }
 
-bool ducksemantics_register_quant(duckdb_connection con) {
+bool dcs_register_quant(duckdb_connection con) {
     duckdb_logical_type varchar = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
     duckdb_logical_type ubigint = duckdb_create_logical_type(DUCKDB_TYPE_UBIGINT);
     duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_FLOAT);
@@ -138,7 +138,7 @@ bool ducksemantics_register_quant(duckdb_connection con) {
     bool ok = true;
     for (int i = 0; i < 2 && ok; i++) {
         duckdb_scalar_function fn = duckdb_create_scalar_function();
-        duckdb_scalar_function_set_name(fn, i ? "gguf_tensor_matvec" : "gguf_tensor_values");
+        duckdb_scalar_function_set_name(fn, i ? "dcs_gguf_tensor_matvec" : "dcs_gguf_tensor_values");
         duckdb_scalar_function_add_parameter(fn, varchar);
         duckdb_scalar_function_add_parameter(fn, varchar);
         duckdb_scalar_function_add_parameter(fn, i ? list : ubigint);

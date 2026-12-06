@@ -1,12 +1,12 @@
-/* DuckSemantics GGUF reader
+/* DuckClinSemantics GGUF reader
  * SPDX-License-Identifier: MIT
  *
  * A bounds-checked, read-only view of one memory-mapped GGUF v2/v3 file. It
  * records where metadata values and tensor payloads live; it decodes nothing
  * eagerly and never trusts a length, count, or offset read from the file.
  */
-#ifndef DUCKSEMANTICS_GGUF_H
-#define DUCKSEMANTICS_GGUF_H
+#ifndef DCS_GGUF_H
+#define DCS_GGUF_H
 
 #include <stdbool.h>
 #include <stddef.h>

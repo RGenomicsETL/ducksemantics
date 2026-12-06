@@ -132,14 +132,14 @@ done:
     free(rows);
 }
 
-duckdb_state semantic_register_embeddinggemma(duckdb_connection con) {
+duckdb_state dcs_register_embeddinggemma(duckdb_connection con) {
     duckdb_logical_type string = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
     duckdb_logical_type integer = duckdb_create_logical_type(DUCKDB_TYPE_INTEGER);
     duckdb_logical_type boolean = duckdb_create_logical_type(DUCKDB_TYPE_BOOLEAN);
     duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_FLOAT);
     duckdb_logical_type list = duckdb_create_list_type(real);
     duckdb_scalar_function f = duckdb_create_scalar_function();
-    duckdb_scalar_function_set_name(f, "semantic_embed");
+    duckdb_scalar_function_set_name(f, "dcs_embed");
     for (unsigned i = 0; i < 3; i++) duckdb_scalar_function_add_parameter(f, string);
     duckdb_scalar_function_add_parameter(f, integer);
     duckdb_scalar_function_add_parameter(f, boolean);

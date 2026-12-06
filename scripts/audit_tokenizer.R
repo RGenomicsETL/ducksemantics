@@ -7,7 +7,7 @@ library(Rbebelm)
 library(xml2)
 
 args <- commandArgs(trailingOnly = TRUE)
-extension <- normalizePath(if (length(args) > 0L) args[[1L]] else "build/ducksemantics.duckdb_extension")
+extension <- normalizePath(if (length(args) > 0L) args[[1L]] else "build/duckclinsemantics.duckdb_extension")
 outdir <- if (length(args) > 1L) args[[2L]] else "build/tokenizer-audit"
 dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 con <- dbConnect(duckdb(config = list(allow_unsigned_extensions = "true", threads = "1"),
@@ -74,16 +74,16 @@ check_ids <- function(actual, expected, label, texts = corpus) {
   length(good)
 }
 sql_ids <- function(path, special, prefix = "") {
-  query <- sprintf("SELECT semantic_tokenize(%s, %s || text, %s) AS ids FROM corpus ORDER BY row_id",
+  query <- sprintf("SELECT dcs_tokenize(%s, %s || text, %s) AS ids FROM corpus ORDER BY row_id",
                    quote_sql(path), quote_sql(prefix), if (special) "true" else "false")
   dbGetQuery(con, query)$ids
 }
 sql_decode <- function(path) {
-  dbGetQuery(con, sprintf("SELECT semantic_detokenize(%s, semantic_tokenize(%s,text,true)) AS text FROM corpus ORDER BY row_id",
+  dbGetQuery(con, sprintf("SELECT dcs_detokenize(%s, dcs_tokenize(%s,text,true)) AS text FROM corpus ORDER BY row_id",
                          quote_sql(path), quote_sql(path)))$text
 }
 benchmark <- function(path, token_count) {
-  query <- sprintf("SELECT sum(len(semantic_tokenize(%s,text,false))) AS n FROM corpus", quote_sql(path))
+  query <- sprintf("SELECT sum(len(dcs_tokenize(%s,text,false))) AS n FROM corpus", quote_sql(path))
   dbGetQuery(con, query)
   reps <- 200L
   elapsed <- system.time(for (i in seq_len(reps)) dbGetQuery(con, query))[["elapsed"]]
@@ -96,7 +96,7 @@ cat("Runtime: R ", getRversion() |> as.character(), "; Rbebelm ", as.character(p
 for (family in names(models)) {
   path <- models[[family]]
   cat("Loading ", family, " once\n", sep = "")
-  meta <- dbGetQuery(con, sprintf("SELECT key,value FROM gguf_metadata(%s)", quote_sql(path)))
+  meta <- dbGetQuery(con, sprintf("SELECT key,value FROM dcs_gguf_metadata(%s)", quote_sql(path)))
   metadata_id <- function(key) as.integer(meta$value[match(paste0("tokenizer.ggml.", key), meta$key)])
   actual <- sql_ids(path, TRUE)
   plain <- sql_ids(path, FALSE)
@@ -117,7 +117,7 @@ for (family in names(models)) {
     extra_ids <- list(integer(), c(metadata_id("bos_token_id"), metadata_id("eos_token_id")), 0:93, 94:120)
     for (ids in extra_ids) {
       literal <- paste0("[", paste(ids, collapse = ","), "]::INTEGER[]")
-      got <- dbGetQuery(con, sprintf("SELECT semantic_detokenize(%s,%s) AS text", quote_sql(path), literal))$text
+      got <- dbGetQuery(con, sprintf("SELECT dcs_detokenize(%s,%s) AS text", quote_sql(path), literal))$text
       stopifnot(identical(got, bebel_detokenize(model, ids)))
     }
     decode_count <- length(decoded) + length(extra_ids)
@@ -127,7 +127,7 @@ for (family in names(models)) {
     print(info)
     punctuation <- strsplit("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", "", fixed = TRUE)[[1L]]
     skip <- unique(unlist(lapply(punctuation, function(text) {
-      dbGetQuery(con, sprintf("SELECT semantic_tokenize(%s,%s,false) AS ids", quote_sql(path), quote_sql(text)))$ids[[1L]]
+      dbGetQuery(con, sprintf("SELECT dcs_tokenize(%s,%s,false) AS ids", quote_sql(path), quote_sql(text)))$ids[[1L]]
     })))
     query_ids <- sql_ids(path, TRUE, "[Q] ")
     document_ids <- sql_ids(path, TRUE, "[D] ")

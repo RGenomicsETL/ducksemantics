@@ -1,8 +1,8 @@
 /* CPU quantization kernels
  * SPDX-License-Identifier: MIT
  */
-#ifndef DUCKSEMANTICS_QUANT_H
-#define DUCKSEMANTICS_QUANT_H
+#ifndef DCS_QUANT_H
+#define DCS_QUANT_H
 
 #include "gguf.h"
 

@@ -21,7 +21,7 @@ jobs:
           pandoc-version: '3.1.3'
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          working-directory: r/ducksemantics
+          working-directory: r/Rduckclinsemantics
           extra-packages: |
             any::duckdb
             any::tinytest
@@ -32,8 +32,8 @@ jobs:
       - name: Check the source tarball
         run: |
           cd build/r
-          R CMD check --no-manual --no-build-vignettes ducksemantics_*.tar.gz
-          grep -q '^Status: OK' ducksemantics.Rcheck/00check.log
+          R CMD check --no-manual --no-build-vignettes Rduckclinsemantics_*.tar.gz
+          grep -q '^Status: OK' Rduckclinsemantics.Rcheck/00check.log
       - name: Cache the reference model for executed documentation
         uses: actions/cache@v4
         with:
@@ -52,17 +52,17 @@ jobs:
       - name: Execute the README and build the static site
         env:
           R_LIBS: ${{ github.workspace }}/build/r/library
-          DUCKSEMANTICS_EMBED_MODEL: build/models/embeddinggemma-300M-Q8_0.gguf
+          DCS_EMBED_MODEL: build/models/embeddinggemma-300M-Q8_0.gguf
         run: |
-          (cd r/ducksemantics && Rscript tools/render-readme.R)
+          (cd r/Rduckclinsemantics && Rscript tools/render-readme.R)
           Rscript scripts/render-readme.R
-          git diff --exit-code -- README.md r/ducksemantics/README.md
+          git diff --exit-code -- README.md r/Rduckclinsemantics/README.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: r-package-check
           path: |
-            build/r/ducksemantics.Rcheck
+            build/r/Rduckclinsemantics.Rcheck
             build/site
             README.md
-            r/ducksemantics/README.md
+            r/Rduckclinsemantics/README.md

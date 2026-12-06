@@ -3,7 +3,7 @@ build/
 *.tmp
 /configure/
 /cmake_build/
-/r/ducksemantics/inst/duckdb/
+/r/Rduckclinsemantics/inst/duckdb/
 /README.html
 /README_files/
 /README_cache/

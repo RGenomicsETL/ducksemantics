@@ -1,30 +1,30 @@
 # Convert rendered Markdown pages to static HTML in build/site.
 # Chunks are not executed here; README.md files are outputs of README.Rmd.
 local({
-  repository <- "https://github.com/RGenomicsETL/ducksemantics/blob/main/"
+  repository <- "https://github.com/RGenomicsETL/DuckClinSemantics/blob/main/"
   destination <- file.path("build", "site")
   pages <- c(
     "README.md" = "index.html",
-    "r/ducksemantics/README.md" = "r-package.html",
+    "r/Rduckclinsemantics/README.md" = "r-package.html",
     "docs/semantic-relations.md" = "semantic-relations.html",
     "docs/native-kernels.md" = "native-kernels.html",
     "docs/roadmap.md" = "roadmap.html"
   )
   navigation <- c(
     "README.md" = "Overview",
-    "r/ducksemantics/README.md" = "R package",
+    "r/Rduckclinsemantics/README.md" = "R package",
     "docs/semantic-relations.md" = "Relations",
     "docs/native-kernels.md" = "Kernels"
   )
   generated <- c(
     "README.Rmd" = "README.md",
-    "r/ducksemantics/README.Rmd" = "r/ducksemantics/README.md"
+    "r/Rduckclinsemantics/README.Rmd" = "r/Rduckclinsemantics/README.md"
   )
   required_claims <- list(
-    "README.md" = c("readme-hypothesis-1", "semantic_embed"),
-    "r/ducksemantics/README.md" = c("walkthrough-h1", "state-abstained"),
-    "docs/semantic-relations.md" = c("ducksemantics_hypothesis_source", "Rejection behavior"),
-    "docs/native-kernels.md" = c("semantic_generate_stats", "Verified native prefill profile"),
+    "README.md" = c("readme-hypothesis-1", "dcs_embed"),
+    "r/Rduckclinsemantics/README.md" = c("walkthrough-h1", "state-abstained"),
+    "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
+    "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )
 
@@ -81,7 +81,7 @@ local({
   nav <- tempfile(fileext = ".html")
   on.exit(unlink(nav), add = TRUE)
   writeLines(c(
-    '<header class="site-header"><a class="site-name" href="index.html">DuckSemantics</a><nav>',
+    '<header class="site-header"><a class="site-name" href="index.html">DuckClinSemantics</a><nav>',
     sprintf('<a href="%s">%s</a>', pages[names(navigation)], navigation),
     sprintf('<a href="%s">Source</a>', sub("/blob/main/$", "", repository)),
     "</nav></header>"
@@ -98,7 +98,7 @@ local({
       options = c(
         "--standalone", "--toc", "--toc-depth=2", "--css=site.css",
         "--highlight-style=tango",
-        paste0("--metadata=pagetitle:", title, " | DuckSemantics"),
+        paste0("--metadata=pagetitle:", title, " | DuckClinSemantics"),
         paste0("--include-before-body=", nav)
       )
     )

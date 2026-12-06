@@ -1,10 +1,10 @@
 #!/usr/bin/env Rscript
 # Exercise the real-model generation STRUCT and record its timing boundaries.
 args <- commandArgs(trailingOnly = TRUE)
-extension <- if (length(args) > 0L) args[[1L]] else "build/ducksemantics.duckdb_extension"
-model <- if (length(args) >= 2L) args[[2L]] else Sys.getenv("DUCKSEMANTICS_GENERATE_MODEL")
+extension <- if (length(args) > 0L) args[[1L]] else "build/duckclinsemantics.duckdb_extension"
+model <- if (length(args) >= 2L) args[[2L]] else Sys.getenv("DCS_GENERATE_MODEL")
 if (!nzchar(model)) {
-  stop("Set DUCKSEMANTICS_GENERATE_MODEL to a local LFM2.5-8B-A1B GGUF file.", call. = FALSE)
+  stop("Set DCS_GENERATE_MODEL to a local LFM2.5-8B-A1B GGUF file.", call. = FALSE)
 }
 extension <- normalizePath(extension, mustWork = TRUE)
 model <- normalizePath(model, mustWork = TRUE)
@@ -19,7 +19,7 @@ local({
   prompt <- as.character(DBI::dbQuoteString(conn,
     "<|im_start|>user\nName one DNA repair gene.<|im_end|>\n<|im_start|>assistant\n"))
   stats <- DBI::dbGetQuery(conn, paste0(
-    "WITH runs AS MATERIALIZED (SELECT batch_size, semantic_generate_stats(", path,
+    "WITH runs AS MATERIALIZED (SELECT batch_size, dcs_generate_stats(", path,
     ", ", prompt, ", 4, batch_size) AS result FROM (VALUES (1), (16), (32)) AS batches(batch_size)) ",
     "SELECT batch_size, result.* FROM runs"))
   count <- as.numeric(stats$generated_tokens)
@@ -31,16 +31,16 @@ local({
             all(stats$generation_seconds >= stats$prefill_seconds + stats$decode_seconds),
             all(stats$total_seconds >= stats$generation_seconds + stats$model_load_seconds))
   default <- DBI::dbGetQuery(conn, paste0(
-    "WITH run AS MATERIALIZED (SELECT semantic_generate_stats(", path, ", ", prompt,
+    "WITH run AS MATERIALIZED (SELECT dcs_generate_stats(", path, ", ", prompt,
     ", 4) AS result) SELECT result.text AS text, result.prefill_batch_size AS batch_size FROM run"))
   stopifnot(identical(default$text, stats$text[1L]), as.numeric(default$batch_size) == 16)
   one <- DBI::dbGetQuery(conn, paste0(
-    "WITH run AS MATERIALIZED (SELECT semantic_generate_stats(", path, ", ", prompt,
+    "WITH run AS MATERIALIZED (SELECT dcs_generate_stats(", path, ", ", prompt,
     ", 1) AS result) SELECT result.decode_tokens AS decoded, ",
     "result.decode_tokens_per_second IS NULL AS rate_missing FROM run"))
   stopifnot(as.numeric(one$decoded) == 0, one$rate_missing)
   mixed <- DBI::dbGetQuery(conn, paste0(
-    "WITH runs AS MATERIALIZED (SELECT ordinal, semantic_generate_stats(", path,
+    "WITH runs AS MATERIALIZED (SELECT ordinal, dcs_generate_stats(", path,
     ", prompt, budget, 16) AS result FROM (VALUES (1, ", prompt,
     ", 1), (2, NULL, 2), (3, ", prompt, ", 2)) AS inputs(ordinal, prompt, budget)) ",
     "SELECT ordinal, result IS NULL AS missing, result.text IS NULL AS text_missing, ",

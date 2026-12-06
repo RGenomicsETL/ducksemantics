@@ -1,6 +1,6 @@
 /* GGUF-driven LFM2 and EmbeddingGemma tokenizers. SPDX-License-Identifier: MIT */
-#ifndef DUCKSEMANTICS_TOKENIZER_H
-#define DUCKSEMANTICS_TOKENIZER_H
+#ifndef DCS_TOKENIZER_H
+#define DCS_TOKENIZER_H
 
 #include "gguf.h"
 

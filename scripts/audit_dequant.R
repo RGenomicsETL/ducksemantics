@@ -65,7 +65,7 @@ audit_quant <- function(paths, extension) {
                     decoded$out
                 }
                 got <- DBI::dbGetQuery(con,
-                    "SELECT gguf_tensor_values(?, ?, ?::UBIGINT, ?::UBIGINT) AS v",
+                    "SELECT dcs_gguf_tensor_values(?, ?, ?::UBIGINT, ?::UBIGINT) AS v",
                     params = list(path, name, first, columns))$v[[1L]]
                 if (!identical(writeBin(got, raw(), size = 4L), writeBin(expected, raw(), size = 4L))) {
                     stop("dequant bits differ: ", path, " / ", name, " / row ", selected[j])
@@ -81,7 +81,7 @@ audit_quant <- function(paths, extension) {
                 input$x <- list(x)
                 duckdb::duckdb_register(con, "matvec_input", input)
                 result <- DBI::dbGetQuery(con,
-                    "SELECT gguf_tensor_matvec(path, name, x::FLOAT[]) AS y FROM matvec_input")$y[[1L]]
+                    "SELECT dcs_gguf_tensor_matvec(path, name, x::FLOAT[]) AS y FROM matvec_input")$y[[1L]]
                 duckdb::duckdb_unregister(con, "matvec_input")
                 stopifnot(length(result) == rows)
                 target <- as.vector(crossprod(weights, x))
@@ -128,4 +128,4 @@ audit_quant <- function(paths, extension) {
 
 args <- commandArgs(trailingOnly = TRUE)
 audit_quant(if (length(args) > 0L) args else models,
-            Sys.getenv("QUANT_EXTENSION", "build/ducksemantics.duckdb_extension"))
+            Sys.getenv("QUANT_EXTENSION", "build/duckclinsemantics.duckdb_extension"))

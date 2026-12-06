@@ -1,6 +1,6 @@
 # Semantic relation contracts
 
-`ducksemantics` owns ontology graphs, HPO extraction observations,
+DuckClinSemantics owns ontology graphs, HPO extraction observations,
 release-cataloged Monarch gene/phenotype/disease relations, including narrow
 read-only projections of caller-attached dated Monarch packs, semantic and
 literature retrieval, source-grounded judgments, reviewed hypothesis
@@ -8,7 +8,7 @@ observations, and real model/provider protocols. Bulk values are data frames or 
 reserved for prompt, embedding, parser, and annotator provider protocols.
 
 `RClinVarbitration` owns ClinVar and append-only PubMed/Europe PMC source
-relations; ducksemantics consumes their caller-owned source-order literature
+relations; DuckClinSemantics consumes their caller-owned source-order literature
 projection without writing a copy.
 `VariantStoryBench` owns all evaluation and benchmark APIs.
 
@@ -19,14 +19,14 @@ a typed catalog; and literature retrieval binds a provider plus exact cataloged
 source-order cutoff, selects each article's latest event, drops deletion events,
 and joins only that event's sections.
 
-| Relation or operation | Authority | DuckSemantics responsibility |
+| Relation or operation | Authority | DuckClinSemantics responsibility |
 |---|---|---|
 | ClinVar and publication event history | RClinVarbitration | Consume caller-owned versioned projections without copying them |
-| HPO observations | DuckSemantics | Validate exact text spans, context, method, and provider provenance |
-| Mondo and DisMech imports | DuckSemantics | Verify local artifacts and retain versioned source receipts |
+| HPO observations | DuckClinSemantics | Validate exact text spans, context, method, and provider provenance |
+| Mondo and DisMech imports | DuckClinSemantics | Verify local artifacts and retain versioned source receipts |
 | Monarch source packs | Monarch and the caller's localization layer | Validate a selected release and expose read-only temporary projections |
-| Reviewed hypotheses and contribution artifacts | DuckSemantics | Keep proposals separate from source facts and enforce evidence links |
-| Candidates, judgments, metrics, and benchmark splits | VariantStoryBench | Receive validated relations; DuckSemantics does not evaluate rankings |
+| Reviewed hypotheses and contribution artifacts | DuckClinSemantics | Keep proposals separate from source facts and enforce evidence links |
+| Candidates, judgments, metrics, and benchmark splits | VariantStoryBench | Receive validated relations; DuckClinSemantics does not evaluate rankings |
 
 Validators reject an invalid relation as a whole. They do not repair text,
 select an implicit latest release, discard unsupported rows, or mutate caller
@@ -34,7 +34,7 @@ relations.
 
 ## HPO observations
 
-`ducksemantics_hpo_observations()` accepts a document relation and an
+`dcs_hpo_observations()` accepts a document relation and an
 observation relation. The document key is `document_id`; the document text is
 `source_text`. Each observation contains `document_id`, `hpo_id`,
 `start_offset`, `end_offset`, `source_text`, `context_status`, `method`,
@@ -59,7 +59,7 @@ reinterpret a newer fact as if it existed in the earlier release.
 
 ## Literature retrieval
 
-`ducksemantics_literature_retrieve()` consumes caller-owned snapshot, article
+`dcs_literature_retrieve()` consumes caller-owned snapshot, article
 event, and article-section relations. A snapshot binds `provider_id`,
 `snapshot_id`, `high_water_ordinal`, and `effective_at`. Article sections join
 only on the complete provider, article, version, and source-order key.
@@ -70,7 +70,7 @@ spans. It never creates a second publication source store.
 
 ## Mondo and DisMech source imports
 
-`ducksemantics_source_release_catalog()` retains caller-declared receipts and
+`dcs_source_release_catalog()` retains caller-declared receipts and
 POSIXct provider-availability epochs. A selected row contains the provider and
 release identity plus `source_id`, `source_uri`, and `sha256`. Mondo and DisMech
 imports use those receipt values by default. Callers can override them
@@ -95,9 +95,9 @@ they do not independently verify cited publications.
 
 ## Reviewed hypothesis observations
 
-`ducksemantics_hypothesis()` constructs the exact hypothesis schema.
-`ducksemantics_hypothesis_source()` selects one versioned source field and
-constructs an exact source span. `ducksemantics_hypotheses()` validates the two
+`dcs_hypothesis()` constructs the exact hypothesis schema.
+`dcs_hypothesis_source()` selects one versioned source field and
+constructs an exact source span. `dcs_hypotheses()` validates the two
 relations together.
 
 The hypothesis relation has these columns:
@@ -133,7 +133,7 @@ The source-link relation has these columns:
 Provider, release, source, record, and field keys must resolve to one row in the
 source-field relation. The cited text must equal the exact substring at the
 recorded offsets. Extra source-field columns are accepted and ignored by the
-span validator. `ducksemantics_hypothesis_source()` cites the complete field
+span validator. `dcs_hypothesis_source()` cites the complete field
 when `text = NULL`; otherwise the fixed substring must occur exactly once.
 Missing, ambiguous, or empty text is rejected.
 
@@ -146,10 +146,10 @@ human proposals.
 VariantStoryBench consumes these observations through
 `bench_ducksemantics_grounding()`. The adapter maps non-abstaining rows to the
 existing `judgments` and `judgment_sources` relations, retains the complete
-DuckSemantics receipts, and leaves abstained candidates without judgments.
+DuckClinSemantics receipts, and leaves abstained candidates without judgments.
 VariantStoryBench remains the evaluation authority.
 
-`ducksemantics_contribution()` accepts only accepted or revised supporting
+`dcs_contribution()` accepts only accepted or revised supporting
 observations without unresolved missing evidence or contradiction. It validates
 bounded payloads against pinned Mondo issue-template fields, DisMech LinkML
 fields and enums, or Monarch Biolink/KGX edge fields and provenance enums. A
@@ -177,7 +177,7 @@ receipt. Callers inspect source relations; VariantStoryBench evaluates outcomes.
 
 ## Attached Monarch annotation packs
 
-`ducksemantics_monarch_project_pack()` accepts only an already attached,
+`dcs_monarch_project_pack()` accepts only an already attached,
 read-only named DuckDB Monarch catalog and an exact provider/release row from
 the typed catalog. That row is a caller-owned binding, not a computed file hash;
 the localization layer remains responsible for verifying the immutable pack

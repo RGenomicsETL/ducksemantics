@@ -1,4 +1,4 @@
-/* DuckSemantics GGUF reader
+/* DuckClinSemantics GGUF reader
  * SPDX-License-Identifier: MIT
  *
  * Layout: magic "GGUF", u32 version, u64 tensor count, u64 metadata count,

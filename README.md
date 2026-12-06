@@ -1,9 +1,9 @@
 
 <!-- README.md is generated from README.Rmd by `make readme`. Edit README.Rmd. -->
 
-# DuckSemantics
+# DuckClinSemantics
 
-DuckSemantics lets DuckDB read local GGUF model files, tokenize and
+DuckClinSemantics lets DuckDB read local GGUF model files, tokenize and
 embed text, and score source passages in the same database as the
 versioned records those passages came from. The extension is C11 over
 DuckDB’s stable C extension ABI; typed model decisions run on a vendored
@@ -18,13 +18,13 @@ separate relations that point back to exact source rows and spans.
 
 This page is one executed session against a real EmbeddingGemma-300M
 model and verbatim upstream fixtures. The render requires the model
-named by `DUCKSEMANTICS_EMBED_MODEL`; no result is precomputed.
+named by `DCS_EMBED_MODEL`; no result is precomputed.
 
 ## What this session demonstrates
 
 | Property                                                     | Executed result                                    |
 |--------------------------------------------------------------|----------------------------------------------------|
-| A caller-supplied GGUF runs through the pure-C extension     | model metadata, tokenization and embeddings below  |
+| A caller-supplied GGUF runs through the extension            | model metadata, tokenization and embeddings below  |
 | Imported source rows are release-bound and byte-verified     | Mondo and DisMech receipts, plus a rejected digest |
 | Retrieval does not manufacture evidence                      | ranked mechanisms joined to their own citations    |
 | A reviewed hypothesis cites exact source text                | hypothesis and source-span validation              |
@@ -37,40 +37,40 @@ extension:
 
 ``` sh
 make r-bootstrap
-R CMD INSTALL r/ducksemantics
+R CMD INSTALL r/Rduckclinsemantics
 ```
 
 The same canonical C source list builds the standalone extension with
 `make` or CMake. Model weights remain outside the package.
 
 ``` r
-library(ducksemantics)
-conn <- ducksemantics_connect()
+library(Rduckclinsemantics)
+conn <- dcs_connect()
 ```
 
 ``` sql
 SELECT extension_name, loaded
 FROM duckdb_extensions()
-WHERE extension_name = 'ducksemantics';
+WHERE extension_name = 'duckclinsemantics';
 ```
 
 <div class="knitsql-table">
 
-| extension_name | loaded |
-|:---------------|:-------|
-| ducksemantics  | TRUE   |
+| extension_name    | loaded |
+|:------------------|:-------|
+| duckclinsemantics | TRUE   |
 
 </div>
 
 ## 1. Bring your own model
 
-Set `DUCKSEMANTICS_EMBED_MODEL` to an EmbeddingGemma-300M GGUF file. The
-render fails here instead of silently replacing the model example with
-fixture output.
+Set `DCS_EMBED_MODEL` to an EmbeddingGemma-300M GGUF file. The render
+fails here instead of silently replacing the model example with fixture
+output.
 
 ``` r
 embed_model <- normalizePath(
-  Sys.getenv("DUCKSEMANTICS_EMBED_MODEL"),
+  Sys.getenv("DCS_EMBED_MODEL"),
   mustWork = TRUE
 )
 embed_model_sha256 <- digest::digest(file = embed_model, algo = "sha256")
@@ -85,7 +85,7 @@ are read from the file, not hard-coded from its filename.
 
 ``` sql
 SELECT key, value
-FROM gguf_metadata(?embed_model)
+FROM dcs_gguf_metadata(?embed_model)
 WHERE key IN ('general.architecture', 'general.name',
               'gemma-embedding.embedding_length',
               'gemma-embedding.block_count', 'tokenizer.ggml.model')
@@ -100,7 +100,7 @@ round-trips.
 
 ``` sql
 WITH encoded AS (
-  SELECT semantic_tokenize(
+  SELECT dcs_tokenize(
     ?embed_model, 'Marfan syndrome aortic dilation', true
   ) AS ids
 ),
@@ -110,7 +110,7 @@ pieces AS (
 )
 SELECT position, id, vocab.value AS piece
 FROM pieces
-JOIN gguf_metadata_array(?embed_model, 'tokenizer.ggml.tokens') AS vocab
+JOIN dcs_gguf_metadata_array(?embed_model, 'tokenizer.ggml.tokens') AS vocab
   ON vocab.array_index = pieces.id
 ORDER BY position;
 ```
@@ -130,15 +130,15 @@ ORDER BY position;
 </div>
 
 ``` sql
-SELECT semantic_detokenize(
+SELECT dcs_detokenize(
   ?embed_model,
-  semantic_tokenize(?embed_model, 'Marfan syndrome aortic dilation', true)
+  dcs_tokenize(?embed_model, 'Marfan syndrome aortic dilation', true)
 ) AS text;
 ```
 
-`semantic_embed(path, text, task, dimensions, normalize)` runs the
-native EmbeddingGemma forward pass. Query and document task prefixes
-remain explicit.
+`dcs_embed(path, text, task, dimensions, normalize)` runs the native
+EmbeddingGemma forward pass. Query and document task prefixes remain
+explicit.
 
 ``` r
 embed_task <- "retrieval_query"
@@ -148,7 +148,7 @@ embed_dimensions <- 256L
 ``` sql
 CREATE TABLE short_texts AS
 SELECT text_id, text,
-       semantic_embed(
+       dcs_embed(
          ?embed_model, text, ?embed_task, ?embed_dimensions, true
        ) AS embedding
 FROM (VALUES
@@ -186,26 +186,26 @@ parsing them.
 
 ``` r
 fixture <- function(name) {
-  system.file("extdata", name, package = "ducksemantics", mustWork = TRUE)
+  system.file("extdata", name, package = "Rduckclinsemantics", mustWork = TRUE)
 }
 receipts <- read.csv(fixture("source-releases.csv"), stringsAsFactors = FALSE)
 receipts$available_at <- as.POSIXct(
   receipts$available_at, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"
 )
-catalog <- ducksemantics_source_release_catalog(receipts)
+catalog <- dcs_source_release_catalog(receipts)
 
-mondo_release <- ducksemantics_source_release_select(
+mondo_release <- dcs_source_release_select(
   catalog, "Mondo", as_of = as.POSIXct("2026-10-07", tz = "UTC")
 )
-mondo <- ducksemantics_mondo_import(
+mondo <- dcs_mondo_import(
   fixture("mondo-subset.obo"), mondo_release
 )
 
-dismech_release <- ducksemantics_source_release_select(
+dismech_release <- dcs_source_release_select(
   catalog, "DisMech",
   release_id = "fac61860115b1fdb194de4f4cacef3a8f6a398af"
 )
-dismech <- ducksemantics_dismech_import(
+dismech <- dcs_dismech_import(
   fixture("dismech-marfan.yaml"), dismech_release
 )
 
@@ -259,7 +259,7 @@ A wrong digest is rejected before the parser can emit rows.
 
 ``` r
 tamper_error <- tryCatch(
-  ducksemantics_mondo_import(
+  dcs_mondo_import(
     fixture("mondo-subset.obo"), mondo_release,
     sha256 = paste(rep("0", 64L), collapse = "")
   ),
@@ -297,7 +297,7 @@ SELECT provider_id, release_id, source_id, source_row_id,
        'retrieval_document' AS task,
        ?embed_dimensions AS dimensions,
        true AS normalized,
-       semantic_embed(
+       dcs_embed(
          ?embed_model, description, 'retrieval_document',
          ?embed_dimensions, true
        ) AS embedding
@@ -311,7 +311,7 @@ question <- "Why does the aortic wall weaken and dilate?"
 ``` sql
 CREATE TABLE mechanism_scores AS
 WITH query AS (
-  SELECT semantic_embed(
+  SELECT dcs_embed(
     ?embed_model, ?question, ?embed_task, ?embed_dimensions, true
   ) AS vector
 )
@@ -452,7 +452,7 @@ subspan. The claim paraphrases the source. Inheritance is left
 unspecified because the cited text does not establish it.
 
 ``` r
-hypotheses <- ducksemantics_hypothesis(
+hypotheses <- dcs_hypothesis(
   hypothesis_id = "readme-hypothesis-1",
   run_id = "readme-run-1",
   case_id = "readme-case-1",
@@ -473,7 +473,7 @@ hypotheses <- ducksemantics_hypothesis(
   recorded_at = as.POSIXct("2026-10-14", tz = "UTC")
 )
 
-hypothesis_sources <- ducksemantics_hypothesis_source(
+hypothesis_sources <- dcs_hypothesis_source(
   hypothesis_id = "readme-hypothesis-1",
   source_fields = dismech$fields,
   source_relation = "dismech_fields",
@@ -485,7 +485,7 @@ hypothesis_sources <- ducksemantics_hypothesis_source(
   citation = "PMID:8180508"
 )
 
-hypothesis_bundle <- ducksemantics_hypotheses(
+hypothesis_bundle <- dcs_hypotheses(
   hypotheses,
   hypothesis_sources,
   dismech$fields
@@ -540,7 +540,7 @@ dismech_payload <- list(
   ))
 )
 
-contribution <- ducksemantics_contribution(
+contribution <- dcs_contribution(
   hypotheses,
   hypothesis_sources,
   dismech$fields,
@@ -571,7 +571,7 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
 - [Semantic relations](docs/semantic-relations.md) documents HPO,
   Monarch, literature, source-release, hypothesis and contribution
   contracts.
-- [R package walkthrough](r/ducksemantics/README.md) exercises
+- [R package walkthrough](r/Rduckclinsemantics/README.md) exercises
   acceptance, rejection and release-cutoff behavior without model
   weights.
 - [VariantStoryBench](https://github.com/RGenomicsETL/VariantStoryBench)
@@ -579,7 +579,7 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
   accounting. Its `bench_ducksemantics_grounding()` adapter consumes the
   hypothesis relation.
 
-DuckSemantics does not run arbitrary GGUF architectures. It does not
+DuckClinSemantics does not run arbitrary GGUF architectures. It does not
 treat model scores as calibrated confidence, copy RClinVarbitration’s
 source history, or publish ontology and knowledge-base contributions
 without human action.
@@ -596,7 +596,7 @@ make sanitize
 make r-check
 make r-sync-check
 
-DUCKSEMANTICS_EMBED_MODEL=/path/to/embeddinggemma-300M-Q8_0.gguf make readme
+DCS_EMBED_MODEL=/path/to/embeddinggemma-300M-Q8_0.gguf make readme
 ```
 
 `make readme` executes every chunk, writes `README.md`, and builds the
@@ -604,4 +604,4 @@ static site from that rendered Markdown. The reference model is
 revision-pinned and SHA-256-verified in CI but is not distributed with
 the package. Mondo fixture content is CC BY 4.0; DisMech fixture content
 retains its BSD 3-Clause notice. See
-`r/ducksemantics/inst/LICENSE.note`.
+`r/Rduckclinsemantics/inst/LICENSE.note`.

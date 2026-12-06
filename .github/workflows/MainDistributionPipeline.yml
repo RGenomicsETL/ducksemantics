@@ -19,7 +19,7 @@ jobs:
     name: Linux stable-C-ABI artifacts and native contracts
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@5dd9e7c73aee9e8669a12300ffae1e745ef6912e
     with:
-      extension_name: ducksemantics
+      extension_name: duckclinsemantics
       duckdb_version: v1.5.6
       ci_tools_version: 5dd9e7c73aee9e8669a12300ffae1e745ef6912e
       # Cache timestamp accessors and mapped-file readers require separate

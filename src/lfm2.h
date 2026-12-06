@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef DUCKSEMANTICS_LFM2_H
-#define DUCKSEMANTICS_LFM2_H
+#ifndef DCS_LFM2_H
+#define DCS_LFM2_H
 
 #include "gguf.h"
 #include <stddef.h>

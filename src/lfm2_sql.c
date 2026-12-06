@@ -218,7 +218,7 @@ static void next_token_logits(duckdb_function_info info, duckdb_data_chunk input
     duckdb_list_vector_set_size(output, used);
 }
 
-duckdb_state semantic_register_lfm2(duckdb_connection connection) {
+duckdb_state dcs_register_lfm2(duckdb_connection connection) {
     duckdb_scalar_function fn = duckdb_create_scalar_function();
     duckdb_logical_type str = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
     duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_FLOAT);
@@ -244,7 +244,7 @@ duckdb_state semantic_register_lfm2(duckdb_connection connection) {
     }
     duckdb_state status = DuckDBError;
     if (fn && str && matrix && integer && options) {
-        duckdb_scalar_function_set_name(fn, "semantic_colbert_encode");
+        duckdb_scalar_function_set_name(fn, "dcs_colbert_encode");
         for (unsigned j = 0; j < 3; j++) duckdb_scalar_function_add_parameter(fn, str);
         duckdb_scalar_function_set_return_type(fn, matrix);
         duckdb_scalar_function_set_function(fn, colbert_encode);
@@ -255,7 +255,7 @@ duckdb_state semantic_register_lfm2(duckdb_connection connection) {
     for (unsigned i = 0; i < 2 && status == DuckDBSuccess; i++) {
         fn = duckdb_create_scalar_function();
         if (!fn) { status = DuckDBError; break; }
-        duckdb_scalar_function_set_name(fn, i ? "semantic_next_token_logits" : "semantic_generate");
+        duckdb_scalar_function_set_name(fn, i ? "dcs_next_token_logits" : "dcs_generate");
         duckdb_scalar_function_add_parameter(fn, str); duckdb_scalar_function_add_parameter(fn, str);
         duckdb_scalar_function_add_parameter(fn, i ? options : integer);
         duckdb_scalar_function_set_return_type(fn, i ? token : str);
@@ -266,12 +266,12 @@ duckdb_state semantic_register_lfm2(duckdb_connection connection) {
         duckdb_destroy_scalar_function(&fn);
     }
     if (status == DuckDBSuccess && profile) {
-        duckdb_scalar_function_set set = duckdb_create_scalar_function_set("semantic_generate_stats");
+        duckdb_scalar_function_set set = duckdb_create_scalar_function_set("dcs_generate_stats");
         if (!set) status = DuckDBError;
         for (unsigned parameters = 3; parameters <= 4 && status == DuckDBSuccess; parameters++) {
             fn = duckdb_create_scalar_function();
             if (!fn) { status = DuckDBError; break; }
-            duckdb_scalar_function_set_name(fn, "semantic_generate_stats");
+            duckdb_scalar_function_set_name(fn, "dcs_generate_stats");
             duckdb_scalar_function_add_parameter(fn, str);
             duckdb_scalar_function_add_parameter(fn, str);
             for (unsigned j = 2; j < parameters; j++) duckdb_scalar_function_add_parameter(fn, integer);

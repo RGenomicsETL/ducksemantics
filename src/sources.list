@@ -1,4 +1,4 @@
-src/ducksemantics_extension.c
+src/duckclinsemantics_extension.c
 src/gguf.c
 src/quant.c
 src/quant_sql.c

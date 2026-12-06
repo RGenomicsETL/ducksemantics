@@ -1,6 +1,6 @@
 /* EmbeddingGemma-300M CPU encoder. SPDX-License-Identifier: MIT */
-#ifndef DUCKSEMANTICS_EMBEDDINGGEMMA_H
-#define DUCKSEMANTICS_EMBEDDINGGEMMA_H
+#ifndef DCS_EMBEDDINGGEMMA_H
+#define DCS_EMBEDDINGGEMMA_H
 
 #include "quant.h"
 #include "tokenizer.h"

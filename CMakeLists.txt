@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ducksemantics VERSION 0.0.1 LANGUAGES C CXX)
+project(duckclinsemantics VERSION 0.0.1 LANGUAGES C CXX)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "The distribution currently verifies Linux POSIX hosts only")
@@ -41,23 +41,23 @@ target_include_directories(dcs_llm PRIVATE src "${LLAMA_DIR}/common" "${LLAMA_DI
 target_link_libraries(dcs_llm PRIVATE llama)
 
 # Native Make and distribution CMake compile the same canonical translation units.
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/sources.list" DUCKSEMANTICS_SOURCES)
-add_library(ducksemantics SHARED ${DUCKSEMANTICS_SOURCES})
-set_target_properties(ducksemantics PROPERTIES
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/sources.list" DCS_SOURCES)
+add_library(Rduckclinsemantics SHARED ${DCS_SOURCES})
+set_target_properties(duckclinsemantics PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED YES
   C_EXTENSIONS NO)
-target_include_directories(ducksemantics PRIVATE duckdb_capi)
-target_compile_definitions(ducksemantics PRIVATE
+target_include_directories(duckclinsemantics PRIVATE duckdb_capi)
+target_compile_definitions(duckclinsemantics PRIVATE
   _POSIX_C_SOURCE=200809L
-  DUCKDB_EXTENSION_NAME=ducksemantics
+  DUCKDB_EXTENSION_NAME=duckclinsemantics
   DUCKDB_EXTENSION_API_VERSION_MAJOR=1
   DUCKDB_EXTENSION_API_VERSION_MINOR=5
   DUCKDB_EXTENSION_API_VERSION_PATCH=6)
-target_compile_options(ducksemantics PRIVATE
+target_compile_options(duckclinsemantics PRIVATE
   -ffp-contract=off -Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
 find_package(Threads REQUIRED)
-target_link_libraries(ducksemantics PRIVATE dcs_llm m Threads::Threads ${CMAKE_DL_LIBS})
-target_link_options(ducksemantics PRIVATE -Wl,--exclude-libs,ALL)
+target_link_libraries(duckclinsemantics PRIVATE dcs_llm m Threads::Threads ${CMAKE_DL_LIBS})
+target_link_options(duckclinsemantics PRIVATE -Wl,--exclude-libs,ALL)
 
 # extension-ci-tools appends the stable-C-ABI footer to this shared library.

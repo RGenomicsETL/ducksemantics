@@ -5,7 +5,7 @@
 audit_colbert <- function() {
 args <- commandArgs(trailingOnly = TRUE)
 path <- if (length(args) > 0L) args[[1L]] else "/root/bebelm/LFM2.5-ColBERT-350M-Q4_K_M.gguf"
-extension <- if (length(args) > 1L) args[[2L]] else "build/ducksemantics.duckdb_extension"
+extension <- if (length(args) > 1L) args[[2L]] else "build/duckclinsemantics.duckdb_extension"
 outdir <- "build/colbert-audit"
 dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 cases <- read.delim("scripts/colbert_cases.tsv", quote = "", check.names = FALSE)
@@ -27,7 +27,7 @@ c_vectors <- vector("list", nrow(inputs))
 elapsed <- numeric(nrow(inputs))
 for (i in seq_len(nrow(inputs))) {
     elapsed[i] <- system.time(DBI::dbExecute(con,
-        "INSERT INTO encoded SELECT ?, ?, semantic_colbert_encode(?, ?, ?)",
+        "INSERT INTO encoded SELECT ?, ?, dcs_colbert_encode(?, ?, ?)",
         params = list(i, inputs$role[i], path, inputs$text[i], inputs$role[i])))[["elapsed"]]
     value <- DBI::dbGetQuery(con, "SELECT vectors FROM encoded WHERE id = ?", params = list(i))$vectors[[1L]]
     c_vectors[[i]] <- do.call(rbind, value)
@@ -55,7 +55,7 @@ for (i in seq_len(nrow(inputs))) {
 }
 pairs <- expand.grid(query = seq_along(queries), document = seq_along(documents))
 scores <- DBI::dbGetQuery(con,
-    "SELECT q.id AS query, d.id AS document, semantic_maxsim(q.vectors, d.vectors) AS score
+    "SELECT q.id AS query, d.id AS document, dcs_maxsim(q.vectors, d.vectors) AS score
      FROM encoded q CROSS JOIN encoded d WHERE q.role = 'query' AND d.role = 'document'")
 match_id <- match(paste(pairs$query, pairs$document + length(queries)), paste(scores$query, scores$document))
 pairs$c_score <- scores$score[match_id]
@@ -78,7 +78,7 @@ DBI::dbExecute(con, "CREATE TEMP TABLE lanes (id INTEGER, role VARCHAR, text VAR
 DBI::dbWriteTable(con, "lanes", data.frame(id = 1:3, role = c("document", "query", "query"),
     text = c(documents[1L], NA_character_, queries[1L])), append = TRUE)
 lanes <- DBI::dbGetQuery(con,
-    "SELECT id, semantic_colbert_encode(?, text, role) AS v FROM lanes ORDER BY id", params = list(path))
+    "SELECT id, dcs_colbert_encode(?, text, role) AS v FROM lanes ORDER BY id", params = list(path))
 stopifnot(identical(do.call(rbind, lanes$v[[1L]]), c_vectors[[length(queries) + 1L]]),
           identical(do.call(rbind, lanes$v[[3L]]), c_vectors[[1L]]), is.null(lanes$v[[2L]]))
 write.table(metrics, file.path(outdir, "vectors.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)

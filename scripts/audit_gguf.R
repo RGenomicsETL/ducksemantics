@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Differential audit: DuckSemantics GGUF views against Rgguf, which parses with
+# Differential audit: DuckClinSemantics GGUF views against Rgguf, which parses with
 # ggml's official GGUF implementation (Rfmalloc monorepo).
 #
 # Usage: Rscript scripts/audit_gguf.R EXTENSION FILE.gguf [...]
@@ -40,11 +40,11 @@ for (path in args[-1L]) {
   ref_meta <- Rgguf::gguf_metadata(path)
   ref_tensors <- Rgguf::gguf_tensors(path)
 
-  header <- q("SELECT tensor_count, metadata_count FROM gguf_header(?)", path)
+  header <- q("SELECT tensor_count, metadata_count FROM dcs_gguf_header(?)", path)
   check(paste(path, "tensor_count"), as.numeric(header$tensor_count), as.numeric(nrow(ref_tensors)))
   check(paste(path, "metadata_count"), as.numeric(header$metadata_count), as.numeric(length(ref_meta)))
 
-  meta <- q("SELECT key, value_type, array_type, array_length, value FROM gguf_metadata(?)", path)
+  meta <- q("SELECT key, value_type, array_type, array_length, value FROM dcs_gguf_metadata(?)", path)
   check(paste(path, "metadata keys"), meta$key, names(ref_meta))
   elements <- 0
   for (i in seq_len(nrow(meta))) {
@@ -52,7 +52,7 @@ for (path in args[-1L]) {
     ref <- ref_meta[[key]]
     if (meta$value_type[[i]] == "array") {
       check(paste(path, key, "array_length"), as.numeric(meta$array_length[[i]]), as.numeric(length(ref)))
-      ours <- q("SELECT value FROM gguf_metadata_array(?, ?) ORDER BY array_index", path, key)$value
+      ours <- q("SELECT value FROM dcs_gguf_metadata_array(?, ?) ORDER BY array_index", path, key)$value
       if (meta$array_type[[i]] != "array" &&
           !(length(ours) == length(ref) &&
             (length(ref) == 0L || same_value(ours, meta$array_type[[i]], ref)))) {
@@ -66,7 +66,7 @@ for (path in args[-1L]) {
   }
 
   tensors <- q("SELECT name, ggml_type, dims, n_elements, file_offset, n_bytes
-                FROM gguf_tensors(?) ORDER BY tensor_index", path)
+                FROM dcs_gguf_tensors(?) ORDER BY tensor_index", path)
   check(paste(path, "tensor names"), tensors$name, ref_tensors$name)
   check(paste(path, "tensor types"), tolower(tensors$ggml_type), tolower(ref_tensors$type))
   # We report dims exactly as stored; ggml drops trailing 1s (ggml_n_dims).
