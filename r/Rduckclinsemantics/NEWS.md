@@ -3,6 +3,9 @@
 - Rename the package from `ducksemantics` to `Rduckclinsemantics` and the
   extension to `duckclinsemantics`. Every SQL function and exported R name
   takes the `dcs_` prefix, and the S7 classes the `Dcs` prefix.
+- Remove `dcs_dismech_import()` and the `"dismech"` target of
+  `dcs_contribution()`. Reviewed hypotheses and source spans stay generic over
+  any versioned source relation. The package no longer imports `yaml`.
 - Add `dcs_choose(model, prompt, choices)`: a local chat model selects exactly
   one of the listed strings, with the settings `dcs_context_tokens`,
   `dcs_threads` and `dcs_gpu_layers`.
@@ -27,7 +30,7 @@
 - Literature retrieval skips nonmatching sections and preserves optional
   subsection labels and source entity ordinals in matching spans.
 - Validate reviewed hypothesis observations against exact versioned source
-  spans, and build pinned Mondo, DisMech or Monarch contribution artifacts.
+  spans, and build pinned Mondo or Monarch contribution artifacts.
 
 # ducksemantics 0.3.0
 

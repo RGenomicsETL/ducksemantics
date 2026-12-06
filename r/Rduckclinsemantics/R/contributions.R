@@ -9,7 +9,7 @@
 #' @param sources DuckClinSemantics hypothesis source links.
 #' @param source_fields Versioned source fields used to validate exact spans.
 #' @param hypothesis_id The hypothesis to export.
-#' @param target One of `"mondo"`, `"dismech"`, or `"monarch"`.
+#' @param target One of `"mondo"` or `"monarch"`.
 #' @param payload A target-specific contribution payload.
 #'
 #' @return A named list containing the reviewed hypothesis, its source receipts,
@@ -17,7 +17,7 @@
 #' @export
 dcs_contribution <- function(hypotheses, sources, source_fields,
                                        hypothesis_id,
-                                       target = c("mondo", "dismech", "monarch"),
+                                       target = c("mondo", "monarch"),
                                        payload) {
   target <- match.arg(target)
   if (!is.character(hypothesis_id) || length(hypothesis_id) != 1L ||
@@ -53,7 +53,6 @@ dcs_contribution <- function(hypotheses, sources, source_fields,
   validated <- switch(
     target,
     mondo = .dcs_mondo_contribution(payload, receipts),
-    dismech = .dcs_dismech_contribution(payload, receipts),
     monarch = .dcs_monarch_contribution(payload, receipts)
   )
 
@@ -182,106 +181,6 @@ dcs_contribution <- function(hypotheses, sources, source_fields,
       "bcff665c1db253380ef14f06fc390bc0b66420d0",
       path,
       "Pinned issue-template fields and supporting citation; upstream template review remains external and submission is not performed."
-    )
-  )
-}
-
-.dcs_dismech_evidence <- function(evidence, sources) {
-  required <- c(
-    "reference", "supports", "evidence_source", "quote_role", "snippet",
-    "explanation"
-  )
-  allowed <- c(required, "reference_title", "directness")
-  evidence <- .dcs_named_list(evidence, required, allowed, "DisMech evidence")
-  reference <- .dcs_scalar_text(evidence$reference, "reference")
-  if (!identical(.dcs_scalar_text(evidence$supports, "supports"), "SUPPORT")) {
-    stop("accepted DisMech contributions require supports='SUPPORT'", call. = FALSE)
-  }
-  source_values <- c("HUMAN_CLINICAL", "MODEL_ORGANISM", "IN_VITRO", "COMPUTATIONAL", "OTHER")
-  if (!(.dcs_scalar_text(evidence$evidence_source, "evidence_source") %in%
-        source_values)) {
-    stop("unsupported DisMech evidence_source", call. = FALSE)
-  }
-  quote_roles <- c("PRIMARY_RESULT", "BACKGROUND", "REVIEW_SYNTHESIS")
-  if (!(.dcs_scalar_text(evidence$quote_role, "quote_role") %in%
-        quote_roles)) {
-    stop("unsupported DisMech quote_role", call. = FALSE)
-  }
-  snippet <- .dcs_scalar_text(evidence$snippet, "snippet")
-  supporting <- sources$evidence_role == "support"
-  pair_matches <- supporting & sources$citation == reference &
-    sources$source_span == snippet
-  if (!any(pair_matches)) {
-    stop("DisMech evidence reference and snippet must match one supporting source receipt",
-         call. = FALSE)
-  }
-  .dcs_scalar_text(evidence$explanation, "explanation")
-  evidence
-}
-
-.dcs_dismech_pathophysiology <- function(entry, sources) {
-  required <- c("name", "biological_scale", "description", "evidence")
-  entry <- .dcs_named_list(
-    entry,
-    required,
-    c(required, "downstream", "mechanism", "phenotypes"),
-    "DisMech pathophysiology entry"
-  )
-  .dcs_scalar_text(entry$name, "pathophysiology name")
-  scales <- c("MOLECULAR", "CELLULAR", "TISSUE", "ORGANISM")
-  if (!(.dcs_scalar_text(entry$biological_scale, "biological_scale") %in%
-        scales)) {
-    stop("unsupported DisMech biological_scale", call. = FALSE)
-  }
-  .dcs_scalar_text(entry$description, "pathophysiology description")
-  if (!is.list(entry$evidence) || length(entry$evidence) == 0L) {
-    stop("DisMech pathophysiology evidence must be a nonempty list",
-         call. = FALSE)
-  }
-  entry$evidence <- lapply(
-    entry$evidence,
-    .dcs_dismech_evidence,
-    sources = sources
-  )
-  entry
-}
-
-.dcs_dismech_contribution <- function(payload, sources) {
-  payload <- .dcs_named_list(
-    payload,
-    c("name", "disease_term", "pathophysiology"),
-    c("name", "disease_term", "pathophysiology"),
-    "DisMech payload"
-  )
-  .dcs_scalar_text(payload$name, "name")
-  disease <- .dcs_named_list(
-    payload$disease_term,
-    c("id", "label"),
-    c("id", "label"),
-    "DisMech disease_term"
-  )
-  if (!grepl("^MONDO:[0-9]+$", .dcs_scalar_text(disease$id, "disease_term id"))) {
-    stop("DisMech disease_term id must be a MONDO identifier", call. = FALSE)
-  }
-  .dcs_scalar_text(disease$label, "disease_term label")
-  if (!is.list(payload$pathophysiology) ||
-      length(payload$pathophysiology) == 0L) {
-    stop("DisMech pathophysiology must be a nonempty list", call. = FALSE)
-  }
-  payload$pathophysiology <- lapply(
-    payload$pathophysiology,
-    .dcs_dismech_pathophysiology,
-    sources = sources
-  )
-
-  list(
-    payload = payload,
-    schema = .dcs_contribution_schema(
-      "dismech",
-      "https://github.com/monarch-initiative/dismech",
-      "3e6cb8631b383355d9b590e5930a38f1813f9094",
-      "src/dismech/schema/dismech.yaml",
-      "Pinned disease, pathophysiology, and evidence fields/enums; run the upstream LinkML validator before submission."
     )
   )
 }

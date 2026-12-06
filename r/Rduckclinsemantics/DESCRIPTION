@@ -8,7 +8,7 @@ Authors@R: c(
     person(given = "Human Phenotype Ontology", role = "cph",
            comment = "Bundled README fixture (CC BY 4.0)"),
     person(given = "Monarch Initiative", role = "cph",
-           comment = "Mondo fixture (CC BY 4.0) and DisMech fixture (BSD 3-Clause)"),
+           comment = "Mondo fixture (CC BY 4.0)"),
     person(given = "Stichting DuckDB Foundation", role = "cph",
            comment = "Bundled C API headers (MIT)"),
     person(given = "The ggml authors", role = "cph",
@@ -38,8 +38,7 @@ Imports:
     glue,
     S7,
     s7contract (>= 0.1.0),
-    utils,
-    yaml
+    utils
 NeedsCompilation: yes
 SystemRequirements: C11, C++17, GNU make, cmake, POSIX mmap (Linux or macOS)
 Suggests:

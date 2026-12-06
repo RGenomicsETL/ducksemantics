@@ -19,16 +19,6 @@ annotations are unchanged. The upstream ontology is licensed CC BY 4.0;
 `MONDO-LICENSE` contains the license text. `extdata/source-releases.csv`
 records the upstream file digest, fixture digest, and selected identifiers.
 
-## DisMech record
-
-`extdata/dismech-marfan.yaml` is the verbatim Marfan Syndrome record from
-<https://github.com/monarch-initiative/dismech> at commit
-`fac61860115b1fdb194de4f4cacef3a8f6a398af`. Its pinned source URI and digest
-are in `extdata/source-releases.csv`. `DISMECH-LICENSE` retains the upstream
-BSD 3-Clause copyright notice, conditions, and disclaimer. The fixture's
-availability timestamp records observation of the public artifact; it is not
-a claim about the commit's original publication time.
-
 ## Native extension
 
 `extension/` contains the canonical DuckClinSemantics C extension sources and

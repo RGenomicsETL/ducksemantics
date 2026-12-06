@@ -9,7 +9,7 @@ dcs_contribution(
   sources,
   source_fields,
   hypothesis_id,
-  target = c("mondo", "dismech", "monarch"),
+  target = c("mondo", "monarch"),
   payload
 )
 }
@@ -22,7 +22,7 @@ dcs_contribution(
 
 \item{hypothesis_id}{The hypothesis to export.}
 
-\item{target}{One of \code{"mondo"}, \code{"dismech"}, or \code{"monarch"}.}
+\item{target}{One of \code{"mondo"} or \code{"monarch"}.}
 
 \item{payload}{A target-specific contribution payload.}
 }

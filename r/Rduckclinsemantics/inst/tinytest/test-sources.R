@@ -10,8 +10,6 @@ local({
   expect_equal(mondo_release$release_id, "v2026-10-06")
   expect_error(Rduckclinsemantics::dcs_source_release_select(catalog, "Mondo",
     as_of = as.POSIXct("2026-10-06", tz = "UTC")), "visible")
-  expect_error(Rduckclinsemantics::dcs_source_release_select(catalog, "DisMech",
-    as_of = as.POSIXct("2026-10-07", tz = "UTC")), "visible")
   expect_error(Rduckclinsemantics::dcs_source_release_select(catalog, "Mondo",
     as_of = "2026-10-07"), "POSIXct")
   expect_error(Rduckclinsemantics::dcs_source_release_select(catalog, "Mondo"), "exactly one")
@@ -70,50 +68,13 @@ local({
   expect_equal(projected$tags$source_text[projected$tags$tag == "name"],
     "  name: Example disease  ")
 
-  dismech_release <- Rduckclinsemantics::dcs_source_release_select(catalog, "DisMech",
-    release_id = "fac61860115b1fdb194de4f4cacef3a8f6a398af")
-  dismech <- Rduckclinsemantics::dcs_dismech_import(
-    fixture("dismech-marfan.yaml"), dismech_release
-  )
-  dismech_explicit <- Rduckclinsemantics::dcs_dismech_import(
-    fixture("dismech-marfan.yaml"), dismech_release,
-    dismech_release$source_id, dismech_release$source_uri,
-    dismech_release$sha256
-  )
-  expect_equal(dismech$artifact, dismech_explicit$artifact)
-  expect_equal(dismech$records$name, "Marfan Syndrome")
-  expect_equal(dismech$records$yaml_text, rawToChar(readBin(fixture("dismech-marfan.yaml"),
-    "raw", n = file.info(fixture("dismech-marfan.yaml"))$size)))
-  field <- function(path) dismech$fields$value[dismech$fields$field_path == path]
-  expect_equal(field("/disease_term/term/id"), "MONDO:0007947")
-  expect_equal(field("/pathophysiology/0/name"), "FBN1 Gene Mutation")
-  expect_equal(field("/pathophysiology/0/evidence/0/reference"), "PMID:8180508")
-  expect_equal(field("/pathophysiology/0/evidence/0/snippet"),
-    paste("The gene encoding for fibrillin, the FBN1 gene on chromosome 15, has been identified",
-      "as the defective gene causing the Marfan syndrome. Fibrillin is the large glycoprotein",
-      "with a repetitive domain structure and is a major protein component of microfibrils,",
-      "a fibrillar system closely associated with elastin in connective tissue."))
-  expect_true("/pathophysiology/0/cell_types/0/term/id" %in% dismech$fields$field_path)
-  expect_equal(dismech$fields$source_row_id[dismech$fields$field_path ==
-    "/pathophysiology/0/evidence/0/reference"],
-    "kb/disorders/Marfan_Syndrome.yaml#/pathophysiology/0/evidence/0/reference")
-  expect_false(anyDuplicated(dismech$fields$source_row_id) > 0L)
-  expect_true(all(dismech$fields$release_id == dismech_release$release_id))
-  expect_false("proposals" %in% names(dismech))
-  expect_error(Rduckclinsemantics::dcs_dismech_import(fixture("dismech-marfan.yaml"),
-    catalog, "record", "uri", dismech_release$sha256), "exactly one")
-
   if (requireNamespace("duckdb", quietly = TRUE)) {
     conn <- Rduckclinsemantics::dcs_connect()
     on.exit(DBI::dbDisconnect(conn, shutdown = TRUE), add = TRUE)
     DBI::dbWriteTable(conn, "mondo_terms", mondo$terms)
-    DBI::dbWriteTable(conn, "dismech_fields", dismech$fields)
     DBI::dbWriteTable(conn, "source_releases", catalog)
     expect_equal(DBI::dbGetQuery(conn, "SELECT count(*) AS n FROM mondo_terms")$n, 3)
     expect_equal(Rduckclinsemantics::dcs_source_release_select("source_releases", "Mondo",
       as_of = as.POSIXct("2026-10-07", tz = "UTC"), conn = conn)$release_id, "v2026-10-06")
-    expect_equal(DBI::dbGetQuery(conn,
-      "SELECT value FROM dismech_fields WHERE field_path = '/pathophysiology/0/evidence/0/reference'")$value,
-      "PMID:8180508")
   }
 })

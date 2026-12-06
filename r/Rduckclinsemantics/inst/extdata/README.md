@@ -1,9 +1,8 @@
 # Example resources
 
-`source-releases.csv` declares the pinned Mondo and DisMech source receipts.
+`source-releases.csv` declares the pinned Mondo source receipt.
 `mondo-subset.obo` contains complete upstream term stanzas.
-`dismech-marfan.yaml` contains the upstream Marfan syndrome record.
-The import APIs verify their bytes against the declared SHA-256 digests.
+The import API verifies its bytes against the declared SHA-256 digest.
 
 The `readme-*.csv` files are synthetic examples for the R-package walkthrough:
 

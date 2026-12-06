@@ -32,7 +32,7 @@ Authors:
 Other contributors:
 \itemize{
   \item Human Phenotype Ontology (Bundled README fixture (CC BY 4.0)) [copyright holder]
-  \item Monarch Initiative (Mondo fixture (CC BY 4.0) and DisMech fixture (BSD 3-Clause)) [copyright holder]
+  \item Monarch Initiative (Mondo fixture (CC BY 4.0)) [copyright holder]
   \item Stichting DuckDB Foundation (Bundled C API headers (MIT)) [copyright holder]
   \item The ggml authors (Bundled llama.cpp and ggml sources (MIT)) [copyright holder]
 }

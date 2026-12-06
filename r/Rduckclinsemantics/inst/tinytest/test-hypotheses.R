@@ -1,9 +1,9 @@
 local({
   field_text <- "Reduced fibrillin changes extracellular matrix signaling."
   source_fields <- data.frame(
-    provider_id = "DisMech",
+    provider_id = "ExampleKB",
     release_id = "fixture-release",
-    source_id = "dismech-fixture",
+    source_id = "example-fixture",
     source_row_id = "MONDO:0007947",
     field_path = "/pathophysiology/0/description",
     value = field_text,
@@ -36,10 +36,10 @@ local({
   )
   source <- data.frame(
     hypothesis_id = "hypothesis-1",
-    provider_id = "DisMech",
+    provider_id = "ExampleKB",
     release_id = "fixture-release",
-    source_id = "dismech-fixture",
-    source_relation = "dismech_fields",
+    source_id = "example-fixture",
+    source_relation = "mechanism_fields",
     source_record_id = "MONDO:0007947",
     source_field = "/pathophysiology/0/description",
     start_offset = 0L,
@@ -86,7 +86,7 @@ local({
   constructed_source <- Rduckclinsemantics::dcs_hypothesis_source(
     "hypothesis-1",
     source_fields,
-    "dismech_fields",
+    "mechanism_fields",
     "/pathophysiology/0/description",
     text = "fibrillin changes extracellular matrix",
     citation = "PMID:8180508"
@@ -115,7 +115,7 @@ local({
   )
   expect_error(
     Rduckclinsemantics::dcs_hypothesis_source(
-      "hypothesis-1", source_fields, "dismech_fields",
+      "hypothesis-1", source_fields, "mechanism_fields",
       "/pathophysiology/0/description", text = "not present",
       citation = "PMID:8180508"
     ),
@@ -123,7 +123,7 @@ local({
   )
   expect_error(
     Rduckclinsemantics::dcs_hypothesis_source(
-      "hypothesis-1", source_fields, "dismech_fields",
+      "hypothesis-1", source_fields, "mechanism_fields",
       "/pathophysiology/0/description", text = "e",
       citation = "PMID:8180508"
     ),
@@ -222,34 +222,6 @@ local({
   expect_equal(contribution$schema$schema_revision,
     "bcff665c1db253380ef14f06fc390bc0b66420d0")
 
-  dismech_payload <- list(
-    name = "Marfan Syndrome",
-    disease_term = list(id = "MONDO:0007947", label = "Marfan syndrome"),
-    pathophysiology = list(list(
-      name = "Reduced extracellular matrix signaling",
-      biological_scale = "MOLECULAR",
-      description = field_text,
-      evidence = list(list(
-        reference = "PMID:8180508",
-        supports = "SUPPORT",
-        evidence_source = "HUMAN_CLINICAL",
-        quote_role = "PRIMARY_RESULT",
-        snippet = field_text,
-        explanation = "The exact source span supports the mechanism."
-      ))
-    ))
-  )
-  contribution <- Rduckclinsemantics::dcs_contribution(
-    hypothesis,
-    source,
-    source_fields,
-    "hypothesis-1",
-    "dismech",
-    dismech_payload
-  )
-  expect_equal(contribution$schema$schema_revision,
-    "3e6cb8631b383355d9b590e5930a38f1813f9094")
-
   monarch_payload <- data.frame(
     subject = "HGNC:3603",
     predicate = "biolink:causes",
@@ -284,53 +256,6 @@ local({
       invalid_payload
     ),
     "supporting citation"
-  )
-
-  invalid_payload <- dismech_payload
-  invalid_payload$pathophysiology[[1L]]$evidence[[1L]]$snippet <- "Paraphrase"
-  expect_error(
-    Rduckclinsemantics::dcs_contribution(
-      hypothesis,
-      source,
-      source_fields,
-      "hypothesis-1",
-      "dismech",
-      invalid_payload
-    ),
-    "supporting source receipt"
-  )
-
-  pair_fields <- rbind(
-    source_fields,
-    transform(
-      source_fields,
-      field_path = "/pathophysiology/0/evidence/1/snippet",
-      value = "A different supporting quotation."
-    )
-  )
-  pair_sources <- rbind(
-    source,
-    transform(
-      source,
-      source_field = "/pathophysiology/0/evidence/1/snippet",
-      end_offset = nchar("A different supporting quotation.", type = "chars"),
-      source_span = "A different supporting quotation.",
-      citation = "PMID:99999999"
-    )
-  )
-  invalid_payload <- dismech_payload
-  invalid_payload$pathophysiology[[1L]]$evidence[[1L]]$snippet <-
-    "A different supporting quotation."
-  expect_error(
-    Rduckclinsemantics::dcs_contribution(
-      hypothesis,
-      pair_sources,
-      pair_fields,
-      "hypothesis-1",
-      "dismech",
-      invalid_payload
-    ),
-    "one supporting source receipt"
   )
 
   invalid_payload <- monarch_payload

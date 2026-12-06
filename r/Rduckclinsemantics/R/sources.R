@@ -109,53 +109,6 @@ dcs_mondo_import <- function(
   )
 }
 
-#' Import a pinned DisMech source record
-#'
-#' Retains the decoded YAML record and every scalar field at its RFC 6901
-#' JSON-pointer location (zero-based array indices). `source_row_id` is a local
-#' record/field locator, not an invented upstream evidence accession. PMID,
-#' ontology, mechanism, and snippet values remain exactly those in the record.
-#' The import is a source projection, not contribution-schema validation and
-#' not independent verification of cited literature. It emits no proposals.
-#'
-#' @inheritParams dcs_mondo_import
-#' @return A list of release, artifact, record, and field relations. Records and
-#'   fields carry provider, release, receipt, and source identities.
-#' @export
-dcs_dismech_import <- function(
-  path, release, source_id = NULL, source_uri = NULL, sha256 = NULL
-) {
-  artifact <- dcs_source_artifact(
-    path, release, source_id, source_uri, sha256
-  )
-  source_id <- artifact$source_id[[1L]]
-  record <- yaml::yaml.load_file(path, handlers = list(seq = as.list), eval.expr = FALSE)
-  if (!is.list(record)) stop("Expected a DisMech YAML mapping.", call. = FALSE)
-  name <- dcs_require_text(record$name, "DisMech disease name")
-  fields <- list()
-  walk <- function(value, pointer) {
-    if (is.list(value) || length(value) > 1L) {
-      keys <- if (is.null(names(value))) as.character(seq_along(value) - 1L) else names(value)
-      keys <- gsub("/", "~1", gsub("~", "~0", keys, fixed = TRUE), fixed = TRUE)
-      for (i in seq_along(value)) walk(value[[i]], paste0(pointer, "/", keys[[i]]))
-    } else {
-      fields[[length(fields) + 1L]] <<- data.frame(
-        field_path = pointer, value_type = if (is.null(value)) "null" else typeof(value),
-        value = if (is.null(value)) NA_character_ else as.character(value),
-        source_row_id = paste0(source_id, "#", pointer), stringsAsFactors = FALSE
-      )
-    }
-  }
-  walk(record, "")
-  fields <- do.call(rbind, fields)
-  if (anyDuplicated(fields$field_path)) stop("Duplicate source field locators.", call. = FALSE)
-  text <- rawToChar(readBin(path, "raw", n = file.info(path)$size))
-  records <- data.frame(name = name, yaml_text = text, stringsAsFactors = FALSE)
-  list(release = release, artifact = artifact,
-       records = dcs_source_rows(records, artifact),
-       fields = dcs_source_rows(fields, artifact))
-}
-
 # Source admission verifies bytes against a caller-declared receipt.
 dcs_source_artifact <- function(path, release, source_id, source_uri, sha256) {
   release <- dcs_source_release_catalog(release)
