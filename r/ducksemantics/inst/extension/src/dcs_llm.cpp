@@ -11,6 +11,7 @@
 #include "llama.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -28,10 +29,15 @@ struct dcs_llm {
     std::string chat_template;
     std::string bos;
     std::vector<llama_token> cached; // prompt tokens held in sequence 0
+    uint32_t threads = 0;
     std::mutex lock;
 };
 
 namespace {
+
+double seconds_since(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
 
 void set_error(char *error, const std::string &message) {
     std::snprintf(error, DCS_LLM_ERROR_SIZE, "%s", message.c_str());
@@ -166,12 +172,10 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
         shared = 0;
     }
     llm.cached.clear(); // not trusted again until this prompt is fully evaluated
+    auto clock = std::chrono::steady_clock::now();
     evaluate(llm, tokens, shared, n);
+    const double prefill_seconds = seconds_since(clock);
     llm.cached = tokens;
-    if (stats) {
-        stats->prompt_tokens = n;
-        stats->reused_tokens = shared;
-    }
 
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler *grammar = llama_sampler_init_grammar(llm.vocab, choice_grammar(choices).c_str(), "root");
@@ -186,11 +190,14 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
 
     std::string reply;
     std::vector<llama_token> generated(tokens);
+    uint64_t sampled = 0;
     int chosen = -1;
+    clock = std::chrono::steady_clock::now();
     try {
         while (reply.size() <= longest) {
             const llama_token token = llama_sampler_sample(sampler, llm.context, -1);
             char piece[256];
+            sampled++;
             if (llama_vocab_is_eog(llm.vocab, token)) {
                 break;
             }
@@ -213,6 +220,15 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
         throw;
     }
     llama_sampler_free(sampler);
+    if (stats) {
+        stats->prompt_tokens = n;
+        stats->reused_tokens = shared;
+        stats->generated_tokens = sampled;
+        stats->decode_tokens = generated.size() - n;
+        stats->threads = llm.threads;
+        stats->prefill_seconds = prefill_seconds;
+        stats->decode_seconds = seconds_since(clock);
+    }
 
     // Keep only the prompt in the cache; the reply belongs to this call.
     if (generated.size() > n && !llama_memory_seq_rm(memory, 0, (llama_pos)n, -1)) {
@@ -264,6 +280,7 @@ dcs_llm *dcs_llm_open(const char *path, const dcs_llm_options *options, char *er
         context_params.n_seq_max = 1;
         context_params.n_threads = threads;
         context_params.n_threads_batch = threads;
+        llm->threads = (uint32_t)threads;
         llm->context = llama_init_from_model(llm->model, context_params);
         if (!llm->context) {
             throw std::runtime_error("could not create a model context");

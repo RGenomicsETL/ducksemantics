@@ -52,7 +52,7 @@ GGUF_FILES ?= $(wildcard /root/bebelm/*.gguf)
 
 TEST_EXTENSION ?= $(ARTIFACT)
 
-.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check
+.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check choose-bench
 all: $(ARTIFACT)
 
 # GGML_NATIVE=OFF keeps the artifact portable: x86-64 builds assume AVX2.
@@ -147,6 +147,14 @@ prefill-test: build/lfm2_prefill_test
 	build/lfm2_prefill_test "$(LFM2_MODEL)" parity
 prefill-bench: build/lfm2_prefill_test
 	build/lfm2_prefill_test "$(LFM2_MODEL)" bench
+# One Parquet file of per-row dcs_choose measurements per run. DCS_THREADS
+# sets dcs_threads; 0 uses half of the hardware threads.
+DCS_THREADS ?= 0
+choose-bench: $(ARTIFACT)
+	@test -f "$(DCS_CHOOSE_MODEL)" || { echo "set DCS_CHOOSE_MODEL to a chat model GGUF" >&2; exit 1; }
+	@mkdir -p build/bench
+	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS);"; cat test/bench/dcs_choose.sql; } | \
+	  DCS_BENCH_OUT=build/bench/dcs_choose-$$(date +%Y%m%dT%H%M%S).parquet $(DUCKDB) -unsigned
 prefill-sanitize: build/asan/lfm2_prefill_test
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/asan/lfm2_prefill_test "$(LFM2_MODEL)" smoke
 

@@ -24,8 +24,13 @@ typedef struct {
 } dcs_llm_options;
 
 typedef struct {
-    uint64_t prompt_tokens; /* tokens in the rendered prompt */
-    uint64_t reused_tokens; /* leading prompt tokens served from the KV cache */
+    uint64_t prompt_tokens;    /* tokens in the rendered prompt */
+    uint64_t reused_tokens;    /* leading prompt tokens served from the KV cache */
+    uint64_t generated_tokens; /* reply tokens sampled */
+    uint64_t decode_tokens;    /* single-token forward passes after the prompt */
+    uint32_t threads;          /* CPU threads the model context uses */
+    double prefill_seconds;    /* evaluating the prompt tokens not reused */
+    double decode_seconds;     /* sampling and evaluating the reply */
 } dcs_llm_stats;
 
 /* Opens one GGUF model with one context. Returns NULL and fills `error`

@@ -33,6 +33,7 @@ Run the commands in this reference from the repository root.
 | `semantic_generate_stats(path VARCHAR, prompt VARCHAR, max_tokens INTEGER[, prefill_batch_size INTEGER])` | Output text, token counts, timing boundaries and rates in a scalar `STRUCT` |
 | `semantic_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
 | `dcs_choose(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The one element of `choices` a local chat model selects, as `VARCHAR` |
+| `dcs_choose_stats(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The same decision with token counts, timings and rates in a scalar `STRUCT` |
 
 ```sql
 LOAD 'build/ducksemantics.duckdb_extension';
@@ -84,6 +85,55 @@ rows share the instruction.
 
 A query reads the settings when it is planned. A model opened under different
 settings is a second loaded copy.
+
+### Speed measurements
+
+`dcs_choose_stats` makes the same decision as `dcs_choose` and returns it with
+the work and time behind it. It is volatile, so DuckDB evaluates it for every
+row.
+
+| Field | Meaning |
+|---|---|
+| `choice` | The selected element of `choices` |
+| `prompt_tokens` | Tokens in the rendered prompt |
+| `reused_tokens` | Leading prompt tokens served from the KV cache of the previous call |
+| `prefill_tokens` | Prompt tokens evaluated: `prompt_tokens - reused_tokens` |
+| `generated_tokens` | Reply tokens sampled |
+| `decode_tokens` | Single-token forward passes after the prompt; the last reply token needs none |
+| `threads` | CPU threads of the model context |
+| `model_load_seconds` | Model-cache lookup, or loading on first use |
+| `prefill_seconds` | Evaluating `prefill_tokens` |
+| `decode_seconds` | Sampling and evaluating the reply |
+| `total_seconds` | The whole row, including the model lookup |
+| `prefill_tokens_per_second` | `prefill_tokens / prefill_seconds` |
+| `decode_tokens_per_second` | `decode_tokens / decode_seconds` |
+
+A rate is NULL when its work count is zero or its time is not positive. Sum
+the counts and times before dividing to get a rate over many rows:
+
+```sql
+SELECT sum(s.prefill_tokens) / sum(s.prefill_seconds) AS prefill_tps,
+       sum(s.decode_tokens) / sum(s.decode_seconds) AS decode_tps,
+       sum(s.reused_tokens) / sum(s.prompt_tokens) AS reused_share
+FROM (SELECT dcs_choose_stats(model, prompt, choices) AS s FROM requests);
+```
+
+`make choose-bench DCS_CHOOSE_MODEL=model.gguf` runs the fixed workload in
+`test/bench/dcs_choose.sql`: 32 short case texts behind one shared
+instruction. It prints a summary and writes one Parquet file of per-row
+measurements to `build/bench/`, with the time, DuckDB version, context size and
+model path. `DCS_THREADS` sets `dcs_threads`. Read every run back together:
+
+```sql
+SELECT filename, any_value(threads) AS threads,
+       sum(prefill_tokens) / sum(prefill_seconds) AS prefill_tps,
+       sum(decode_tokens) / sum(decode_seconds) AS decode_tps
+FROM read_parquet('build/bench/*.parquet', filename = true)
+GROUP BY filename ORDER BY filename;
+```
+
+The numbers depend on the CPU, its load, the model quantization and the
+prompt. Compare runs made on the same idle machine.
 
 `make test` runs the cases that need no model. With `DCS_CHOOSE_MODEL` set to a
 chat model GGUF it also runs `test/model`. That set passes on Linux x86-64 with
