@@ -16,9 +16,9 @@ knitr::opts_chunk$set(connection = "conn", tab.cap = NA)
 
 DuckSemantics lets DuckDB read local GGUF model files, tokenize and embed text,
 and score source passages in the same database as the versioned records those
-passages came from. The extension and its supported model kernels are pure C11
-and use DuckDB's stable C extension ABI. You provide model weights as a local
-file; the package does not bundle or download them.
+passages came from. The extension is C11 over DuckDB's stable C extension ABI;
+typed model decisions run on a vendored llama.cpp. You provide model weights as
+a local file; the package does not bundle or download them.
 
 The purpose of that design is traceability. A similarity score tells you which
 passage to inspect first, not whether the passage is true. Mondo and DisMech

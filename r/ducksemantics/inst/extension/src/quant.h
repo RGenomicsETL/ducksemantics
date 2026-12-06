@@ -43,9 +43,9 @@ bool quant_values(const quant_view *v, uint64_t first, uint64_t count,
  * is required. Output is unaligned-safe GGML block storage. Q8_K zero blocks
  * include initialized bsums. Q8_0 may encode an infinite fp16 scale, as ggml does.
  */
-bool quantize_row_q8_0(const float *x, uint64_t n, void *out, uint64_t bytes,
+bool quant_quantize_row_q8_0(const float *x, uint64_t n, void *out, uint64_t bytes,
                        char *error);
-bool quantize_row_q8_K(const float *x, uint64_t n, void *out, uint64_t bytes,
+bool quant_quantize_row_q8_K(const float *x, uint64_t n, void *out, uint64_t bytes,
                        char *error);
 
 /* Activation: Q8_0 for Q8_0 weights, Q8_K for all K weights, native f32

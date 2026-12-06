@@ -1,0 +1,50 @@
+/* Local language-model runtime behind a plain C interface.
+ * SPDX-License-Identifier: MIT
+ *
+ * The implementation owns every llama.cpp type; callers see only this header.
+ */
+#ifndef DCS_LLM_H
+#define DCS_LLM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DCS_LLM_ERROR_SIZE 256
+
+typedef struct dcs_llm dcs_llm;
+
+typedef struct {
+    int32_t context_tokens; /* context window; the runtime rounds it up to a multiple of 256 */
+    int32_t threads;        /* 0 selects half of the hardware threads */
+    int32_t gpu_layers;     /* layers offloaded to a GPU backend, 0 for CPU */
+} dcs_llm_options;
+
+typedef struct {
+    uint64_t prompt_tokens; /* tokens in the rendered prompt */
+    uint64_t reused_tokens; /* leading prompt tokens served from the KV cache */
+} dcs_llm_stats;
+
+/* Opens one GGUF model with one context. Returns NULL and fills `error`
+ * (DCS_LLM_ERROR_SIZE bytes) on failure. */
+dcs_llm *dcs_llm_open(const char *path, const dcs_llm_options *options, char *error);
+void dcs_llm_close(dcs_llm *llm);
+
+/* Sends `prompt` as one user turn through the model's own chat template and
+ * constrains the reply to exactly one of `choices`. Returns the index of the
+ * chosen string, or -1 with `error` filled.
+ *
+ * The context keeps the previous prompt's KV cache, so a call re-evaluates only
+ * the tokens after the longest prefix it shares with the previous call. Calls
+ * on one handle are serialized. */
+int dcs_llm_choose(dcs_llm *llm, const char *prompt, size_t prompt_len, const char *const *choices,
+                   const size_t *choice_len, size_t n_choices, dcs_llm_stats *stats, char *error);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

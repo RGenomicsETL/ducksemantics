@@ -166,8 +166,8 @@ EXPORT void oracle_selftest(int *failures, int *widen, int *narrow, int *activat
             uint8_t a[1168] = {0}, b[1168] = {0};
             char error[GGUF_ERROR_SIZE];
             oracle_quant(kind, x, a, 1024);
-            bool ok = kind == 8 ? quantize_row_q8_0(x, 1024, b, bytes, error) :
-                                 quantize_row_q8_K(x, 1024, b, bytes, error);
+            bool ok = kind == 8 ? quant_quantize_row_q8_0(x, 1024, b, bytes, error) :
+                                 quant_quantize_row_q8_K(x, 1024, b, bytes, error);
             errors += !ok || memcmp(a, b, (size_t)bytes) != 0;
         }
     }

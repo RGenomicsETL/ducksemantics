@@ -329,7 +329,7 @@ static bool activation_size(uint32_t type, const float *x, uint64_t n,
     return true;
 }
 
-bool quantize_row_q8_0(const float *x, uint64_t n, void *out, uint64_t bytes, char *error) {
+bool quant_quantize_row_q8_0(const float *x, uint64_t n, void *out, uint64_t bytes, char *error) {
     if (!activation_size(QUANT_Q8_0, x, n, bytes, error)) return false;
     uint8_t *p = out;
     for (uint64_t i = 0; i < n; i += 32, p += 34) {
@@ -345,7 +345,7 @@ bool quantize_row_q8_0(const float *x, uint64_t n, void *out, uint64_t bytes, ch
     return true;
 }
 
-bool quantize_row_q8_K(const float *x, uint64_t n, void *out, uint64_t bytes, char *error) {
+bool quant_quantize_row_q8_K(const float *x, uint64_t n, void *out, uint64_t bytes, char *error) {
     if (!activation_size(QUANT_Q8_K, x, n, bytes, error)) return false;
     uint8_t *p = out;
     for (uint64_t i = 0; i < n; i += 256, p += 292) {
@@ -675,8 +675,8 @@ bool quant_matvec(const quant_view *v, const float *x, uint64_t n,
     const void *a = x;
     uint64_t a_bytes = n * sizeof(float);
     if (need) {
-        bool ok = v->type == QUANT_Q8_0 ? quantize_row_q8_0(x, n, scratch, scratch_bytes, error) :
-                                        quantize_row_q8_K(x, n, scratch, scratch_bytes, error);
+        bool ok = v->type == QUANT_Q8_0 ? quant_quantize_row_q8_0(x, n, scratch, scratch_bytes, error) :
+                                        quant_quantize_row_q8_K(x, n, scratch, scratch_bytes, error);
         if (!ok) return false;
         if (v->type == QUANT_Q8_0) {
             const uint8_t *p = scratch;

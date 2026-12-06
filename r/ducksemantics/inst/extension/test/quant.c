@@ -58,12 +58,12 @@ int main(void) {
     CHECK(!quant_row_bytes(QUANT_F32, UINT64_MAX, &bytes));
     CHECK(!quant_row_bytes(QUANT_Q8_0, 31, &bytes));
     CHECK(!quant_row_bytes(QUANT_Q8_K, 255, &bytes));
-    CHECK(!quantize_row_q8_0(x, 31, scratch, sizeof(scratch), error));
-    CHECK(!quantize_row_q8_K(x, 255, scratch, sizeof(scratch), error));
+    CHECK(!quant_quantize_row_q8_0(x, 31, scratch, sizeof(scratch), error));
+    CHECK(!quant_quantize_row_q8_K(x, 255, scratch, sizeof(scratch), error));
     x[0] = NAN;
-    CHECK(!quantize_row_q8_0(x, 32, scratch, sizeof(scratch), error));
+    CHECK(!quant_quantize_row_q8_0(x, 32, scratch, sizeof(scratch), error));
     x[0] = INFINITY;
-    CHECK(!quantize_row_q8_K(x, 256, scratch, sizeof(scratch), error));
+    CHECK(!quant_quantize_row_q8_K(x, 256, scratch, sizeof(scratch), error));
     puts("ok   quant C API");
     return 0;
 }

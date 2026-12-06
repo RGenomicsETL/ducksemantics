@@ -1,9 +1,14 @@
 # Native kernel reference
 
-The CPU-only C extension supplies GGUF inspection, model kernels, and semantic
-retrieval over local files. It uses DuckDB's stable C extension API (v1.2.0).
-The Linux artifact is exercised with CLI 1.5.1 and DuckDB R 1.5.5; ABI support
-and supported model layouts are separate compatibility requirements.
+The extension supplies GGUF inspection, model kernels, typed model decisions,
+and semantic retrieval over local files. It uses DuckDB's stable C extension
+API (v1.5.6), so one artifact loads in DuckDB 1.5.6 and later. The Linux x86-64
+artifact runs its test suite in CLI 1.5.6 and loads in DuckDB R 2.0.1; ABI
+support and supported model layouts are separate compatibility requirements.
+
+The extension code and the kernels in this reference are C11. `dcs_choose`
+runs on the vendored llama.cpp runtime, which is C++17 and is reached only
+through the C header `src/dcs_llm.h`.
 
 Relational work stays in SQL, model kernels run in the extension, and the
 `ducksemantics` R package owns schemas, writes, and provider protocols.
@@ -27,6 +32,7 @@ Run the commands in this reference from the repository root.
 | `semantic_generate(path VARCHAR, prompt VARCHAR, max_tokens INTEGER)` | Greedy LFM2-MoE output as UTF-8 `VARCHAR` |
 | `semantic_generate_stats(path VARCHAR, prompt VARCHAR, max_tokens INTEGER[, prefill_batch_size INTEGER])` | Output text, token counts, timing boundaries and rates in a scalar `STRUCT` |
 | `semantic_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
+| `dcs_choose(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The one element of `choices` a local chat model selects, as `VARCHAR` |
 
 ```sql
 LOAD 'build/ducksemantics.duckdb_extension';
@@ -42,6 +48,60 @@ ggml type id is listed with a NULL type name and byte size instead of failing.
 MaxSim. Its reduction order is fixed and the build disables FMA contraction,
 so scores are bit-identical across runs and CPUs. Empty or NULL matrices give
 NULL; mismatched widths or NULL tokens raise errors.
+
+## Typed decisions
+
+`dcs_choose` sends `prompt` as one user turn through the chat template stored
+in the GGUF file and constrains the reply with a grammar that accepts exactly
+the strings in `choices`. The result is therefore always a value the caller
+listed. The constraint fixes the form of the answer, not its correctness: a
+model can still select the wrong choice, so measure a prompt against labelled
+rows before relying on it.
+
+```sql
+SELECT case_id,
+       dcs_choose('medgemma-2-E4B-it-Q4_K_M.gguf',
+                  'Does the patient have seizures? Case text: ' || note,
+                  ['present', 'absent', 'family', 'not_mentioned']) AS seizure
+FROM cases;
+```
+
+`choices` holds 1 to 256 distinct, non-empty strings. A NULL argument gives a
+NULL result. An unreadable model, a model without a chat template, and a
+prompt that does not fit the context raise errors.
+
+A loaded model stays in memory for the life of the process, and calls on one
+model run one at a time. The model keeps the previous prompt in its KV cache
+and evaluates only the tokens after the longest prefix the new prompt shares
+with it. Put the instruction first and the row text last so that consecutive
+rows share the instruction.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `dcs_context_tokens` | 4096 | Context window in tokens, at least 256, rounded up to a multiple of 256 |
+| `dcs_threads` | 0 | CPU threads per model; 0 uses half of the hardware threads |
+| `dcs_gpu_layers` | 0 | Model layers offloaded to a GPU backend; 0 runs on CPU |
+
+A query reads the settings when it is planned. A model opened under different
+settings is a second loaded copy.
+
+`make test` runs the cases that need no model. With `DCS_CHOOSE_MODEL` set to a
+chat model GGUF it also runs `test/model`. That set passes on Linux x86-64 with
+the Q4_K_M quantization of MedGemma 2 E4B on CPU. GPU offload and other models
+are unverified.
+
+## Model runtime
+
+`third_party/llama.cpp` is a byte-for-byte selection of files from one pinned
+llama.cpp commit: ggml with its CPU, BLAS, CUDA, Vulkan and Metal backends, the
+llama core library, the multimodal library, the Jinja chat-template engine and
+the header-only code those need. `tools/vendor-llama/vendor-llama.R` holds the
+commit and a SHA-256 over the selected files; `make vendor-check` confirms the
+tree matches it, and the `vendor` mode regenerates the tree.
+
+The build links the CPU backend statically with hidden visibility, so the
+artifact exports only its DuckDB entry point. `LLAMA_CMAKE_FLAGS` passes extra
+options to the llama.cpp build. x86-64 builds assume AVX2.
 
 ## ColBERT encoder
 

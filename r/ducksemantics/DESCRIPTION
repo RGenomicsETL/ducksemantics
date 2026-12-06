@@ -10,7 +10,9 @@ Authors@R: c(
     person(given = "Monarch Initiative", role = "cph",
            comment = "Mondo fixture (CC BY 4.0) and DisMech fixture (BSD 3-Clause)"),
     person(given = "Stichting DuckDB Foundation", role = "cph",
-           comment = "Bundled C API headers (MIT)")
+           comment = "Bundled C API headers (MIT)"),
+    person(given = "The ggml authors", role = "cph",
+           comment = "Bundled llama.cpp and ggml sources (MIT)")
     )
 Description: A CPU-only DuckDB extension for GGUF inspection, tokenization,
     dense embeddings, late-interaction retrieval, and local text generation,
@@ -39,7 +41,7 @@ Imports:
     utils,
     yaml
 NeedsCompilation: yes
-SystemRequirements: C11, GNU make, POSIX mmap (Linux or macOS)
+SystemRequirements: C11, C++17, GNU make, cmake, POSIX mmap (Linux or macOS)
 Suggests:
     duckdb,
     jsonlite,

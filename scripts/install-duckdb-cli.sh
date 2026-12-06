@@ -5,16 +5,16 @@ platform=${1:-linux_amd64}
 case "$platform" in
     linux_amd64)
         asset=duckdb_cli-linux-amd64.zip
-        digest=08c0ca117111fcede14239d0093792352befdc174218c344d232c13279643d05 ;;
+        digest=6e89deac1ebbc36eed0291caf8b567b030c7b86ac35998f71854e22b3c5d5e2f ;;
     linux_arm64)
         asset=duckdb_cli-linux-arm64.zip
-        digest=02163197027a42149147364d31fa67cac82108517a4be43304a1cc226eaef07a ;;
+        digest=c544e92c9b7c31fc53c2139802cabd8e2d1b2b3e3f933117f31611239c1402db ;;
     *) printf 'Unsupported distribution test platform: %s\n' "$platform" >&2; exit 1 ;;
 esac
 mkdir -p configure/cli
 archive=configure/cli.zip
 if [ ! -f "$archive" ] || ! printf '%s  %s\n' "$digest" "$archive" | sha256sum -c - >/dev/null 2>&1; then
-    curl -fL --retry 3 "https://github.com/duckdb/duckdb/releases/download/v1.5.5/$asset" -o "$archive"
+    curl -fL --retry 3 "https://github.com/duckdb/duckdb/releases/download/v1.5.6/$asset" -o "$archive"
 fi
 printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
 (cd configure/cli && cmake -E tar xf ../cli.zip)

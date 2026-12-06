@@ -9,11 +9,16 @@ if (!file.exists(file.path(root, "description.yml"))) {
 package <- file.path(root, "r", "ducksemantics")
 bundle <- file.path(package, "inst", "extension")
 paths <- c("Makefile", "description.yml", "LICENSE", "src", "duckdb_capi",
-           "scripts/append_metadata.sh", "test")
+           "scripts/append_metadata.sh", "test", "third_party/llama.cpp")
 files <- unlist(lapply(paths, function(path) {
   if (dir.exists(path)) list.files(path, recursive = TRUE, full.names = TRUE)
   else path
 }), use.names = FALSE)
+# The package builds the CPU backend. ggml enters a GPU backend directory only
+# when that backend is enabled, and those trees hold paths longer than the 100
+# bytes a portable source tarball allows.
+gpu <- "^third_party/llama\\.cpp/ggml/src/ggml-(cuda|vulkan|metal)/"
+files <- files[!grepl(gpu, files)]
 if (check) {
   staged <- file.path(bundle, files)
   if (any(!file.exists(staged)) ||

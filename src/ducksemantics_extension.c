@@ -515,6 +515,7 @@ static bool register_maxsim(duckdb_connection connection) {
 duckdb_state semantic_register_tokenizers(duckdb_connection connection);
 duckdb_state semantic_register_embeddinggemma(duckdb_connection connection);
 duckdb_state semantic_register_lfm2(duckdb_connection connection);
+duckdb_state dcs_register_choose(duckdb_connection connection);
 
 DUCKDB_EXTENSION_ENTRYPOINT(duckdb_connection connection, duckdb_extension_info info,
                             struct duckdb_extension_access *access) {
@@ -543,6 +544,10 @@ DUCKDB_EXTENSION_ENTRYPOINT(duckdb_connection connection, duckdb_extension_info 
     }
     if (semantic_register_lfm2(connection) != DuckDBSuccess) {
         access->set_error(info, "failed to register LFM2 functions");
+        return false;
+    }
+    if (dcs_register_choose(connection) != DuckDBSuccess) {
+        access->set_error(info, "failed to register dcs_choose()");
         return false;
     }
     return true;

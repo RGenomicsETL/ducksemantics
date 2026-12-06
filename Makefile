@@ -1,9 +1,10 @@
-# DuckSemantics: CPU-only DuckDB extension in C over the stable C API (v1.2.0),
-# so one artifact loads in every DuckDB release that supports that ABI.
-# Building needs only a C compiler and a POSIX shell.
+# DuckSemantics: DuckDB extension over the stable C API (v1.5.6), so one
+# artifact loads in DuckDB 1.5.6 and later. The extension code is C; the model
+# runtime is the vendored llama.cpp, built with CMake and a C++17 compiler and
+# reached only through src/dcs_llm.h.
 EXTENSION     = ducksemantics
 VERSION       = $(shell sed -n 's/^version:[[:space:]]*//p' description.yml)
-ABI_VERSION   = v1.2.0
+ABI_VERSION   = v1.5.6
 DUCKDB       ?= duckdb
 PLATFORM     ?= $(shell $(DUCKDB) -noheader -list -c 'PRAGMA platform' 2>/dev/null || echo linux_amd64)
 
@@ -13,15 +14,35 @@ CFLAGS       ?= -O3
 override CFLAGS += -std=c11 -fPIC -fvisibility=hidden -ffp-contract=off \
                 -Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter
 override CPPFLAGS += -D_POSIX_C_SOURCE=200809L -Iduckdb_capi -DDUCKDB_EXTENSION_NAME=$(EXTENSION) \
-                -DDUCKDB_EXTENSION_API_VERSION_MAJOR=1 -DDUCKDB_EXTENSION_API_VERSION_MINOR=2 \
-                -DDUCKDB_EXTENSION_API_VERSION_PATCH=0
+                -DDUCKDB_EXTENSION_API_VERSION_MAJOR=1 -DDUCKDB_EXTENSION_API_VERSION_MINOR=5 \
+                -DDUCKDB_EXTENSION_API_VERSION_PATCH=6
 SHLIB_LDFLAGS ?= -shared
 LDLIBS       += -lm -lpthread
+
+# Model runtime: static, hidden-visibility llama.cpp plus the C++ behind
+# src/dcs_llm.h. Its symbols stay private to the extension, so another copy of
+# ggml or llama.cpp in the host process cannot collide with it.
+CXX          ?= c++
+CMAKE        ?= cmake
+CXXFLAGS     ?= -O2
+CXX_STDLIB   ?= -lstdc++
+LLAMA_DIR     = third_party/llama.cpp
+LLAMA_BUILD   = build/llama
+LLAMA_CMAKE_FLAGS ?=
+LLAMA_LIBS    = $(LLAMA_BUILD)/src/libllama.a $(LLAMA_BUILD)/ggml/src/libggml.a \
+                $(LLAMA_BUILD)/ggml/src/libggml-cpu.a $(LLAMA_BUILD)/ggml/src/libggml-base.a
+LLM_SOURCES   = src/dcs_llm.cpp $(wildcard $(LLAMA_DIR)/common/jinja/*.cpp) \
+                $(LLAMA_DIR)/common/json.cpp $(LLAMA_DIR)/common/unicode.cpp
+LLM_OBJECTS   = $(patsubst %.cpp,build/llm/%.o,$(notdir $(LLM_SOURCES)))
+LLM_LIBRARY   = build/llm/libdcs_llm.a
+LLM_LDLIBS    = $(LLM_LIBRARY) $(LLAMA_LIBS) $(CXX_STDLIB) -ldl
+LLM_LDFLAGS  ?= -Wl,--exclude-libs,ALL
+vpath %.cpp src $(LLAMA_DIR)/common $(LLAMA_DIR)/common/jinja
 SANITIZE      = -O1 -g -ffp-contract=off -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
 
 SOURCES = $(shell tr '\n' ' ' < src/sources.list)
 HEADERS = src/gguf.h src/quant.h src/tokenizer.h src/tokenizer_unicode.h src/embeddinggemma.h \
-          src/lfm2.h \
+          src/lfm2.h src/dcs_llm.h \
           duckdb_capi/duckdb_extension.h duckdb_capi/duckdb.h
 LIBRARY = build/lib$(EXTENSION).so
 ARTIFACT = build/$(EXTENSION).duckdb_extension
@@ -31,12 +52,41 @@ GGUF_FILES ?= $(wildcard /root/bebelm/*.gguf)
 
 TEST_EXTENSION ?= $(ARTIFACT)
 
-.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean
+.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check
 all: $(ARTIFACT)
 
-$(LIBRARY): $(SOURCES) $(HEADERS) src/sources.list Makefile
+# GGML_NATIVE=OFF keeps the artifact portable: x86-64 builds assume AVX2.
+$(LLAMA_BUILD)/.built: $(LLAMA_DIR)/CMakeLists.txt Makefile
 	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SHLIB_LDFLAGS) $(LDFLAGS) -o $@ $(SOURCES) $(LDLIBS)
+	$(CMAKE) -S $(LLAMA_DIR) -B $(LLAMA_BUILD) -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+	  -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_VISIBILITY_PRESET=hidden \
+	  -DCMAKE_CXX_VISIBILITY_PRESET=hidden -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
+	  -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF \
+	  -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_MTMD=OFF \
+	  -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF $(LLAMA_CMAKE_FLAGS) > $(LLAMA_BUILD).configure.log 2>&1 || \
+	  { tail -40 $(LLAMA_BUILD).configure.log >&2; exit 1; }
+	$(CMAKE) --build $(LLAMA_BUILD) --parallel > $(LLAMA_BUILD).build.log 2>&1 || \
+	  { tail -40 $(LLAMA_BUILD).build.log >&2; exit 1; }
+	for library in $(LLAMA_LIBS); do test -f $$library || exit 1; done
+	touch $@
+
+$(LLAMA_LIBS): $(LLAMA_BUILD)/.built ;
+
+build/llm/%.o: %.cpp src/dcs_llm.h Makefile
+	@mkdir -p build/llm
+	$(CXX) -std=c++17 $(CXXFLAGS) -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -Isrc \
+	  -I$(LLAMA_DIR)/common -I$(LLAMA_DIR)/vendor -I$(LLAMA_DIR)/include -I$(LLAMA_DIR)/ggml/include -c $< -o $@
+
+$(LLM_LIBRARY): $(LLM_OBJECTS)
+	rm -f $@
+	$(AR) rcs $@ $(LLM_OBJECTS)
+
+$(LIBRARY): $(SOURCES) $(HEADERS) $(LLM_LIBRARY) $(LLAMA_LIBS) src/sources.list Makefile
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SHLIB_LDFLAGS) $(LDFLAGS) $(LLM_LDFLAGS) -o $@ $(SOURCES) $(LLM_LDLIBS) $(LDLIBS)
+
+vendor-check:
+	Rscript tools/vendor-llama/vendor-llama.R check
 
 $(ARTIFACT): $(LIBRARY) scripts/append_metadata.sh description.yml
 	sh scripts/append_metadata.sh $< $@ $(PLATFORM) $(ABI_VERSION) $(VERSION)
@@ -121,10 +171,10 @@ native-tests test-prebuilt:
 	DUCKDB='$(DUCKDB)' sh test/run.sh $(TEST_EXTENSION)
 
 # The same suite against an ASan/UBSan build, run inside the DuckDB CLI.
-$(ASAN_ARTIFACT): $(SOURCES) $(HEADERS) Makefile
+$(ASAN_ARTIFACT): $(SOURCES) $(HEADERS) $(LLM_LIBRARY) $(LLAMA_LIBS) Makefile
 	@mkdir -p build/asan
-	$(CC) $(CPPFLAGS) $(SANITIZE) -std=c11 -fPIC -fvisibility=hidden -shared \
-	  -o build/asan/lib$(EXTENSION).so $(SOURCES) $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(SANITIZE) -std=c11 -fPIC -fvisibility=hidden -shared $(LLM_LDFLAGS) \
+	  -o build/asan/lib$(EXTENSION).so $(SOURCES) $(LLM_LDLIBS) $(LDLIBS)
 	sh scripts/append_metadata.sh build/asan/lib$(EXTENSION).so $@ $(PLATFORM) $(ABI_VERSION) $(VERSION)
 	printf '#!/bin/sh\nLD_PRELOAD="%s:%s" ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 exec %s "$$@"\n' \
 	  "$$($(CC) -print-file-name=libasan.so)" "$$($(CC) -print-file-name=libubsan.so)" "$$(command -v $(DUCKDB))" \
@@ -207,13 +257,13 @@ readme: r-install package-readme
 	R_LIBS=$(R_LIB) Rscript scripts/render-readme.R
 
 # The helper owns distribution packaging, not the self-contained R build.
-# Includes are absent in the R source bundle; `make all` needs only C and sh.
+# Includes are absent in the R source bundle; `make all` needs C, C++17, cmake and sh.
 EXTENSION_NAME := $(EXTENSION)
 EXTENSION_CANONICAL := $(EXTENSION)
 EXTENSION_LIB_FILENAME := lib$(EXTENSION).so
 EXTENSION_VERSION := $(VERSION)
 TARGET_DUCKDB_VERSION := $(ABI_VERSION)
-DUCKDB_TEST_VERSION := 1.5.5
+DUCKDB_TEST_VERSION := 1.5.6
 PROJ_DIR := $(CURDIR)
 CI_TOOLS_MAKEFILES := extension-ci-tools/makefiles/c_api_extensions
 

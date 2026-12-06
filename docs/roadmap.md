@@ -5,11 +5,12 @@ only implemented and verified behavior.
 
 ## Typed decisions
 
-A typed decision API can score only allowed option tokens for yes/no, choice,
-and bounded-score questions. A result must include the model digest, prompt
-template digest, option token ids, and kernel build receipt. This work must stay
-within C11 and DuckDB's stable C ABI. It must not add generated-text parsing,
-C++, ONNX Runtime, or DuckDB internal APIs.
+`dcs_choose` returns one of a closed list of strings. Bounded-score and
+span-extraction decisions can use the same grammar constraint. A decision
+receipt must include the model digest, chat-template digest, grammar, runtime
+backend and build. Image input needs the vendored multimodal library linked
+into the artifact. This work stays on DuckDB's stable C ABI and keeps the model
+runtime behind `src/dcs_llm.h`.
 
 ## Explicit shared-prefix generation
 

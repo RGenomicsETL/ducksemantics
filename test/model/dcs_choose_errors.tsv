@@ -1,0 +1,3 @@
+SELECT dcs_choose(getenv('DCS_CHOOSE_MODEL'), 'x', ['a', 'a']);	choices must be distinct
+SELECT dcs_choose(getenv('DCS_CHOOSE_MODEL'), 'x', ['a', '']);	a choice must not be an empty string
+SET dcs_context_tokens = 256; SELECT dcs_choose(getenv('DCS_CHOOSE_MODEL'), repeat('word ', 400), ['a', 'b']);	does not fit the context of 256 tokens
