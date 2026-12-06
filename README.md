@@ -130,11 +130,12 @@ ORDER BY case_id;
     | 3       | family        |
     | 4       | not_mentioned |
 
-The grammar fixes the form of the answer, not its correctness. With a
-shorter instruction the same model labels case 3 `present`, so measure
-each prompt against labelled rows; `make decision-bench` does this for a
-list of models. Consecutive rows share the instruction prefix, which the
-model reuses from its KV cache with bitwise-identical output on CPU (see
+The grammar fixes the form of the answer, not its correctness. With the
+instruction reduced to `Does the patient have seizures?` the same model
+labels case 3 `not_mentioned`, so measure each prompt against labelled
+rows; `make decision-bench` does this for a list of models. Consecutive
+rows share the instruction prefix, which the model reuses from its KV
+cache with bitwise-identical output on CPU (see
 [Determinism](docs/native-kernels.md#determinism)).
 
 ## 3. Tokens and vectors
