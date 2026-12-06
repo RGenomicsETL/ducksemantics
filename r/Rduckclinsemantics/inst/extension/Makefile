@@ -42,7 +42,7 @@ SANITIZE      = -O1 -g -ffp-contract=off -fno-omit-frame-pointer -fsanitize=addr
 
 SOURCES = $(shell tr '\n' ' ' < src/sources.list)
 HEADERS = src/gguf.h src/quant.h src/tokenizer.h src/tokenizer_unicode.h src/embeddinggemma.h \
-          src/lfm2.h src/dcs_llm.h \
+          src/lfm2.h src/dcs_llm.h src/semsql_sql.h \
           duckdb_capi/duckdb_extension.h duckdb_capi/duckdb.h
 LIBRARY = build/lib$(EXTENSION).so
 ARTIFACT = build/$(EXTENSION).duckdb_extension
@@ -71,6 +71,10 @@ $(LLAMA_BUILD)/.built: $(LLAMA_DIR)/CMakeLists.txt Makefile
 	touch $@
 
 $(LLAMA_LIBS): $(LLAMA_BUILD)/.built ;
+
+# The header is committed so CMake and R builds compile it without a generator.
+src/semsql_sql.h: sql/semsql.sql scripts/embed_sql.sh
+	sh scripts/embed_sql.sh sql/semsql.sql dcs_semsql_sql > $@.tmp && mv $@.tmp $@
 
 build/llm/%.o: %.cpp src/dcs_llm.h Makefile
 	@mkdir -p build/llm

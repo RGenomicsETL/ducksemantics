@@ -9,3 +9,4 @@ src/embeddinggemma_sql.c
 src/lfm2.c
 src/lfm2_sql.c
 src/dcs_choose.c
+src/semsql.c

@@ -68,6 +68,72 @@ errors() {
 scripts test/sql/*.sql
 errors test/errors.tsv
 
+# SemanticSQL macros over the fixture, first as an in-memory DuckDB database,
+# then as a SQLite file read through the DuckDB sqlite extension when that
+# extension is installed.
+semsql_fixture() {
+    if output=$({ printf '%s\n' "$1"; cat test/semsql/fixture.sql test/semsql/cases.sql; } |
+            session 2>&1); then
+        echo "ok   test/semsql/cases.sql ($2)"
+    else
+        echo "FAIL test/semsql/cases.sql ($2)"
+        printf '%s\n' "$output" | tail -5
+        failed=1
+    fi
+}
+semsql_fixture "ATTACH ':memory:' AS onto;" duckdb
+if printf 'LOAD sqlite;\n' | "$duckdb" >/dev/null 2>&1; then
+    semsql_fixture "LOAD sqlite; ATTACH '$work/onto.sqlite' AS onto (TYPE sqlite);" sqlite
+else
+    echo "skip test/semsql/cases.sql (sqlite): the DuckDB sqlite extension is not installed"
+fi
+
+# The committed header matches the SemanticSQL macro file.
+if (cd "$root" && sh scripts/embed_sql.sh sql/semsql.sql dcs_semsql_sql | cmp -s - src/semsql_sql.h); then
+    echo "ok   src/semsql_sql.h matches sql/semsql.sql"
+else
+    echo "FAIL src/semsql_sql.h is stale; run make src/semsql_sql.h"
+    failed=1
+fi
+
+# LOAD refuses a file database attached as dcs and skips the macros in a
+# read-only instance.
+output=$(printf "ATTACH '%s' AS dcs;\nLOAD '%s';\n" "$work/dcs.db" "$extension" |
+    "$duckdb" -unsigned -bail 2>&1)
+if printf '%s' "$output" | grep -qF 'a database attached as dcs is not in memory'; then
+    echo "ok   LOAD with a file database named dcs"
+else
+    echo "FAIL LOAD with a file database named dcs: $output"
+    failed=1
+fi
+if output=$(printf "LOAD '%s';\nSELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'dcs_semsql%%';\n" \
+        "$extension" | "$duckdb" -unsigned -bail -noheader -list -readonly "$work/dcs.db" 2>&1) &&
+        [ "$output" = 0 ]; then
+    echo "ok   LOAD in a read-only instance"
+else
+    echo "FAIL LOAD in a read-only instance: $output"
+    failed=1
+fi
+
+# Cases over the real Mondo SemanticSQL database.
+if [ -n "${DCS_SEMSQL_MONDO:-}" ]; then
+    if [ -f "$DCS_SEMSQL_MONDO" ]; then
+        if output=$({ printf "LOAD sqlite;\nATTACH '%s' AS mondo (TYPE sqlite, READ_ONLY);\n" \
+                "$DCS_SEMSQL_MONDO"; cat test/semsql/mondo.sql; } | session 2>&1); then
+            echo "ok   test/semsql/mondo.sql"
+        else
+            echo "FAIL test/semsql/mondo.sql"
+            printf '%s\n' "$output" | tail -5
+            failed=1
+        fi
+    else
+        echo "FAIL DCS_SEMSQL_MONDO is not a file: $DCS_SEMSQL_MONDO"
+        failed=1
+    fi
+else
+    echo "skip test/semsql (set DCS_SEMSQL_MONDO to a Mondo SemanticSQL database)"
+fi
+
 # Cases that run a real chat model need its GGUF file.
 if [ -n "${DCS_CHOOSE_MODEL:-}" ]; then
     if [ -f "$DCS_CHOOSE_MODEL" ]; then
