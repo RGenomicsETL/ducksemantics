@@ -43,12 +43,13 @@ The extension is C11 over DuckDB’s stable C API `v1.5.6` and loads in DuckDB 1
 
 ## Tour
 
-Every result below is produced when this page is rendered, in one DuckDB session with the extension loaded. The session runs in a directory that holds three files you supply:
+Every result below is produced when this page is rendered, in one DuckDB session with the extension loaded. The session runs in a directory that holds four files you supply:
 
 | File                                 | Source                                                                 |
 |--------------------------------------|------------------------------------------------------------------------|
 | `mondo.db`                           | Mondo as SemanticSQL: `https://semanticsql.berkeleybop.io/mondo.db.gz` |
 | `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | `unsloth/Qwen3-4B-Instruct-2507-GGUF` on Hugging Face, Apache-2.0      |
+| `Clef-Flash-Q4_K_M.gguf`             | `ggml-org/Clef-Flash-GGUF` on Hugging Face, a decision model           |
 | `embeddinggemma-300M-Q8_0.gguf`      | `ggml-org/embeddinggemma-300M-GGUF` on Hugging Face                    |
 
 ### One concept behind three spellings
@@ -187,6 +188,39 @@ ORDER BY case_id;
 ```
 
 The probabilities are the model’s own distribution over the listed strings. They are not calibrated confidence: case 5 is ambiguous text and the model is still certain. Measure a prompt and a model against labelled rows before trusting either; `make decision-bench` does that for a list of models.
+
+### Decision models
+
+A decision model has a trained decision head: it reads the state, the question and the options, and scores every option in one forward pass without generating text. `dcs_decide` returns those scores as probabilities. Each option can carry a description of what it means.
+
+```sql
+SELECT case_id,
+       round(p['present'], 3) AS present, round(p['absent'], 3) AS absent,
+       round(p['family'], 3) AS family, round(p['not_mentioned'], 3) AS not_mentioned
+FROM (SELECT case_id,
+             dcs_decide('Clef-Flash-Q4_K_M.gguf', note,
+                        'Status of the phenotype Seizure (HP:0001250) in the patient.',
+                        MAP {'present': 'The patient has seizures.',
+                             'absent': 'The text excludes seizures in the patient.',
+                             'family': 'Only a relative of the patient has seizures.',
+                             'not_mentioned': 'The text does not mention seizures.'}) AS p
+      FROM notes)
+ORDER BY case_id;
+#> ┌─────────┬─────────┬────────┬────────┬───────────────┐
+#> │ case_id │ present │ absent │ family │ not_mentioned │
+#> │  int32  │ double  │ double │ double │    double     │
+#> ├─────────┼─────────┼────────┼────────┼───────────────┤
+#> │       1 │   0.932 │  0.023 │  0.026 │         0.018 │
+#> │       2 │   0.011 │  0.961 │  0.009 │         0.018 │
+#> │       3 │   0.022 │  0.265 │  0.538 │         0.175 │
+#> │       4 │   0.008 │  0.084 │  0.007 │           0.9 │
+#> │       5 │   0.428 │   0.13 │  0.015 │         0.428 │
+#> └─────────┴─────────┴────────┴────────┴───────────────┘
+```
+
+On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on eleven. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
+
+### Reuse and determinism
 
 `dcs_choose_stats` returns the decision with the work behind it. Consecutive rows share the instruction, which the model reuses from its KV cache in 64-token blocks:
 

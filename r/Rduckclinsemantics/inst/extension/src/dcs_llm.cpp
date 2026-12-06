@@ -9,11 +9,13 @@
 #include "jinja/value.h"
 #include "json.h"
 #include "llama.h"
+#include "llama-ext.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <mutex>
@@ -32,6 +34,7 @@ struct dcs_llm {
     std::vector<llama_token> cached; // prompt tokens held in sequence 0
     std::vector<std::string> pieces; // text of every vocabulary token, built on first use
     uint32_t threads = 0;
+    bool decision = false; // the model has a decision head; chat_template is its decision template
     std::mutex lock;
 };
 
@@ -441,6 +444,193 @@ void choice_probabilities(dcs_llm &llm, const std::string &prompt, const std::ve
     }
 }
 
+// A decision model reads one prompt that holds the state, a question and its
+// options, and its head returns one score per option in a single pass. The
+// template stored in the model lays the prompt out; these markers delimit the
+// pieces so each question and option becomes one pooled span.
+const std::string decision_sep = "<<clef:sep>>";
+const std::string decision_mark_question = "<<clef:question>>";
+const std::string decision_mark_option = "<<clef:option>>";
+
+struct decision_option {
+    std::string key;
+    std::string description;
+    bool described;
+};
+
+std::string metadata(const llama_model *model, const std::string &key) {
+    char value[256];
+    return llama_model_meta_val_str(model, key.c_str(), value, sizeof value) < 0 ? std::string() : std::string(value);
+}
+
+std::string quoted(const std::string &text) {
+    return common_json::make(text).dump();
+}
+
+// Caller text must not contain a marker.
+std::string without_markers(std::string text) {
+    for (const std::string *marker : {&decision_sep, &decision_mark_question, &decision_mark_option}) {
+        for (size_t at = text.find(*marker); at != std::string::npos; at = text.find(*marker, at)) {
+            text.replace(at, marker->size(), " ");
+        }
+    }
+    return text;
+}
+
+// The softmax temperature the model was calibrated with, which can depend on
+// the number of options; one when the model file records none.
+double decision_temperature(const dcs_llm &llm, size_t n_options) {
+    const std::string prefix = metadata(llm.model, "general.architecture") + ".decision.temperature.choice";
+    const char *bucket = n_options <= 2 ? ".2" : n_options <= 5 ? ".3_5" : n_options <= 10 ? ".6_10" : ".11";
+    for (const std::string &key : {prefix + bucket, prefix}) {
+        const double temperature = std::strtod(metadata(llm.model, key).c_str(), nullptr);
+        if (temperature > 0) {
+            return temperature;
+        }
+    }
+    return 1.0;
+}
+
+void decide(dcs_llm &llm, const std::string &state, const std::string &question,
+            const std::vector<decision_option> &options, double *probabilities, dcs_llm_stats *stats) {
+    // Object keys are in sorted order, as the model saw them in training.
+    std::string input = "{\"images\":[],\"mark_option\":" + quoted(decision_mark_option) + ",\"mark_question\":" +
+                        quoted(decision_mark_question) + ",\"questions\":[{\"id\":\"decision\",\"instructions\":" +
+                        quoted(without_markers(question)) + ",\"options\":[";
+    for (size_t i = 0; i < options.size(); i++) {
+        input += std::string(i ? "," : "") + "{\"description\":" +
+                 (options[i].described ? quoted(without_markers(options[i].description)) : std::string("null")) +
+                 ",\"key\":" + quoted(without_markers(options[i].key)) + "}";
+    }
+    input += "],\"type\":\"choice\"}],\"sep\":" + quoted(decision_sep) + ",\"state\":" + quoted(without_markers(state)) + "}";
+
+    jinja::lexer lexer;
+    auto lexed = lexer.tokenize(llm.chat_template);
+    jinja::program program = jinja::parse_from_tokens(lexed);
+    jinja::caps_get(program);
+    jinja::context context(llm.chat_template);
+    jinja::global_from_json(context, common_json::parse(input), false);
+    jinja::runtime runtime(context);
+    const jinja::value rendered = runtime.execute(program);
+    std::string prompt;
+    for (const auto &part : jinja::runtime::gather_string_parts(rendered)->as_string().parts) {
+        prompt += part.val;
+    }
+
+    // Each piece between separators is tokenized on its own; a marked piece is
+    // one span, numbered from one.
+    std::vector<llama_token> tokens;
+    std::vector<int32_t> span_of;
+    std::vector<llama_pool_span_type> span_types;
+    for (size_t at = 0;;) {
+        const size_t found = prompt.find(decision_sep, at);
+        const size_t end = found == std::string::npos ? prompt.size() : found;
+        std::string piece = prompt.substr(at, end - at);
+        llama_pool_span_type type = LLAMA_POOL_SPAN_TYPE_DEFAULT;
+        if (piece.compare(0, decision_mark_question.size(), decision_mark_question) == 0) {
+            piece.erase(0, decision_mark_question.size());
+            type = LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_CHOICE;
+        } else if (piece.compare(0, decision_mark_option.size(), decision_mark_option) == 0) {
+            piece.erase(0, decision_mark_option.size());
+            type = LLAMA_POOL_SPAN_TYPE_DECISION_OPTION;
+        }
+        std::vector<llama_token> buffer(piece.size() + 8);
+        const int32_t n = llama_tokenize(llm.vocab, piece.data(), (int32_t)piece.size(), buffer.data(),
+                                         (int32_t)buffer.size(), false, true);
+        if (n < 0) {
+            throw std::runtime_error("could not tokenize the decision prompt");
+        }
+        int32_t span = 0;
+        if (type != LLAMA_POOL_SPAN_TYPE_DEFAULT) {
+            if (n == 0) {
+                throw std::runtime_error("a question or option has no tokens");
+            }
+            span_types.push_back(type);
+            span = (int32_t)span_types.size();
+        }
+        tokens.insert(tokens.end(), buffer.begin(), buffer.begin() + n);
+        span_of.insert(span_of.end(), (size_t)n, span);
+        if (found == std::string::npos) {
+            break;
+        }
+        at = found + decision_sep.size();
+    }
+    // The head reads the whole prompt in one batch.
+    const size_t window = llama_n_batch(llm.context);
+    if (tokens.size() > window) {
+        throw std::runtime_error("decision prompt of " + std::to_string(tokens.size()) +
+                                 " tokens does not fit the context of " + std::to_string(window) +
+                                 " tokens; raise dcs_context_tokens");
+    }
+
+    const auto clock = std::chrono::steady_clock::now();
+    llama_memory_t memory = llama_get_memory(llm.context);
+    if (memory) {
+        llama_memory_clear(memory, true);
+    }
+    llama_batch_ext_clear(llm.batch);
+    bool queued = true;
+    for (size_t i = 0; queued && i < tokens.size(); i++) {
+        llama_pos position = (llama_pos)i;
+        const int32_t index = llama_batch_ext_add_token(llm.batch, 0, tokens[i]);
+        queued = index >= 0 && llama_batch_ext_set_pos(llm.batch, index, &position) &&
+                 llama_batch_ext_set_output_embd(llm.batch, index, i + 1 == tokens.size()) &&
+                 (span_of[i] == 0 || llama_batch_ext_set_pool_span(llm.batch, index, span_of[i]));
+    }
+    for (size_t s = 0; queued && s < span_types.size(); s++) {
+        queued = llama_batch_ext_set_pool_span_type(llm.batch, (int32_t)s + 1, span_types[s]);
+    }
+    if (!queued) {
+        throw std::runtime_error("could not queue the decision prompt");
+    }
+    if (llama_process(llm.context, LLAMA_PROCESS_TYPE_DECODE, llm.batch) != 0) {
+        throw std::runtime_error("decision model evaluation failed");
+    }
+
+    // One score per option span, in the listed order; softmax over the question.
+    std::vector<float> scores;
+    for (size_t s = 0; s < span_types.size(); s++) {
+        if (span_types[s] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION) {
+            continue;
+        }
+        const float *score = llama_get_embeddings_pool_span(llm.context, (int32_t)s + 1);
+        if (!score || !std::isfinite(score[0])) {
+            throw std::runtime_error("the decision head returned no score for an option");
+        }
+        scores.push_back(score[0]);
+    }
+    if (scores.size() != options.size()) {
+        throw std::runtime_error("the decision template did not render every option");
+    }
+    const double temperature = decision_temperature(llm, options.size());
+    const double top = *std::max_element(scores.begin(), scores.end());
+    double total = 0;
+    for (size_t i = 0; i < scores.size(); i++) {
+        total += probabilities[i] = std::exp((scores[i] - top) / temperature);
+    }
+    for (size_t i = 0; i < scores.size(); i++) {
+        probabilities[i] /= total;
+    }
+    if (stats) {
+        uint64_t digest = 14695981039346656037ULL;
+        const unsigned char *bytes = reinterpret_cast<const unsigned char *>(scores.data());
+        for (size_t i = 0; i < scores.size() * sizeof(float); i++) {
+            digest = (digest ^ bytes[i]) * 1099511628211ULL;
+        }
+        *stats = dcs_llm_stats();
+        stats->prompt_tokens = tokens.size();
+        stats->threads = llm.threads;
+        stats->logits_digest = digest;
+        stats->prefill_seconds = seconds_since(clock);
+    }
+}
+
+void require_chat_model(const dcs_llm &llm) {
+    if (llm.decision) {
+        throw std::runtime_error("the model is a decision model; use dcs_decide");
+    }
+}
+
 std::vector<std::string> checked_choices(const char *const *choices, const size_t *choice_len, size_t n_choices) {
     std::vector<std::string> options;
     if (n_choices == 0) {
@@ -474,9 +664,15 @@ dcs_llm *dcs_llm_open(const char *path, const dcs_llm_options *options, char *er
             throw std::runtime_error(std::string("could not load GGUF model '") + path + "'");
         }
         llm->vocab = llama_model_get_vocab(llm->model);
-        const char *chat_template = llama_model_chat_template(llm->model, nullptr);
+        const std::string head = metadata(llm->model, metadata(llm->model, "general.architecture") + ".decision.type");
+        llm->decision = !head.empty();
+        if (llm->decision && head != "clef") {
+            throw std::runtime_error("unsupported decision head '" + head + "'");
+        }
+        const char *chat_template = llama_model_chat_template(llm->model, llm->decision ? "systemone" : nullptr);
         if (!chat_template) {
-            throw std::runtime_error("the model file has no chat template");
+            throw std::runtime_error(llm->decision ? "the decision model has no decision template"
+                                                   : "the model file has no chat template");
         }
         llm->chat_template = chat_template;
         const llama_token bos = llama_vocab_bos(llm->vocab);
@@ -494,6 +690,16 @@ dcs_llm *dcs_llm_open(const char *path, const dcs_llm_options *options, char *er
         context_params.n_threads = threads;
         context_params.n_threads_batch = threads;
         llm->threads = (uint32_t)threads;
+        if (llm->decision) {
+            // The decision head pools spans over the whole prompt in one batch
+            // and returns its scores as embeddings.
+            context_params.n_batch = (uint32_t)options->context_tokens;
+            context_params.n_ubatch = (uint32_t)options->context_tokens;
+            context_params.embeddings = true;
+            context_params.pooling_type = LLAMA_POOLING_TYPE_NONE;
+            context_params.n_outputs_max = context_params.n_batch;
+            context_params.n_outputs_max_per_seq = 1;
+        }
         llm->context = llama_init_from_model(llm->model, context_params);
         if (!llm->context) {
             throw std::runtime_error("could not create a model context");
@@ -532,6 +738,7 @@ int dcs_llm_choose(dcs_llm *llm, const char *prompt, size_t prompt_len, const ch
                    const size_t *choice_len, size_t n_choices, dcs_llm_stats *stats, char *error) {
     try {
         const std::vector<std::string> options = checked_choices(choices, choice_len, n_choices);
+        require_chat_model(*llm);
         std::lock_guard<std::mutex> guard(llm->lock);
         return choose(*llm, std::string(prompt, prompt_len), options, stats);
     } catch (const std::exception &e) {
@@ -547,8 +754,36 @@ int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt
                                  dcs_llm_stats *stats, char *error) {
     try {
         const std::vector<std::string> options = checked_choices(choices, choice_len, n_choices);
+        require_chat_model(*llm);
         std::lock_guard<std::mutex> guard(llm->lock);
         choice_probabilities(*llm, std::string(prompt, prompt_len), options, probabilities, stats);
+        return 0;
+    } catch (const std::exception &e) {
+        set_error(error, e.what());
+    } catch (...) {
+        set_error(error, "unknown model runtime error");
+    }
+    return -1;
+}
+
+int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char *question, size_t question_len,
+                   const char *const *keys, const size_t *key_len, const char *const *descriptions,
+                   const size_t *description_len, size_t n_options, double *probabilities, dcs_llm_stats *stats,
+                   char *error) {
+    try {
+        if (!llm->decision) {
+            throw std::runtime_error("the model has no decision head; use dcs_choose_probabilities");
+        }
+        const std::vector<std::string> names = checked_choices(keys, key_len, n_options);
+        std::vector<decision_option> options;
+        for (size_t i = 0; i < n_options; i++) {
+            const bool described = descriptions && descriptions[i];
+            options.push_back({names[i], described ? std::string(descriptions[i], description_len[i]) : std::string(),
+                               described});
+        }
+        std::lock_guard<std::mutex> guard(llm->lock);
+        decide(*llm, std::string(state, state_len), std::string(question, question_len), options, probabilities,
+               stats);
         return 0;
     } catch (const std::exception &e) {
         set_error(error, e.what());

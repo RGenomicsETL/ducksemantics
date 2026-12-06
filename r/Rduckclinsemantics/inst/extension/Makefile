@@ -52,7 +52,7 @@ GGUF_FILES ?= $(wildcard /root/bebelm/*.gguf)
 
 TEST_EXTENSION ?= $(ARTIFACT)
 
-.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check choose-bench decision-bench
+.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check choose-bench decision-bench calibration-bench
 all: $(ARTIFACT)
 
 # GGML_NATIVE=OFF keeps the artifact portable: x86-64 builds assume AVX2.
@@ -83,7 +83,8 @@ src/dcs_sql.h: $(SQL_SOURCES) sql/load.list scripts/embed_sql.sh
 build/llm/%.o: %.cpp src/dcs_llm.h Makefile
 	@mkdir -p build/llm
 	$(CXX) -std=c++17 $(CXXFLAGS) -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -Isrc \
-	  -I$(LLAMA_DIR)/common -I$(LLAMA_DIR)/vendor -I$(LLAMA_DIR)/include -I$(LLAMA_DIR)/ggml/include -c $< -o $@
+	  -I$(LLAMA_DIR)/common -I$(LLAMA_DIR)/vendor -I$(LLAMA_DIR)/include -I$(LLAMA_DIR)/src \
+	  -I$(LLAMA_DIR)/ggml/include -c $< -o $@
 
 $(LLM_LIBRARY): $(LLM_OBJECTS)
 	rm -f $@
@@ -168,8 +169,19 @@ choose-bench: $(ARTIFACT)
 decision-bench: $(ARTIFACT)
 	@test -n "$(DCS_DECISION_MODELS)" || { echo "set DCS_DECISION_MODELS to chat model GGUF paths separated by ':'" >&2; exit 1; }
 	@mkdir -p build/bench
-	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS);"; cat test/bench/dcs_decisions.sql; } | \
+	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS);"; \
+	  cat test/bench/seizure_cases.sql test/bench/dcs_decisions.sql; } | \
 	  DCS_BENCH_OUT=build/bench/dcs_decisions-$$(date +%Y%m%dT%H%M%S).parquet $(DUCKDB) -unsigned
+# Option probabilities on the same labelled cases, from chat models
+# (DCS_CHOOSE_MODELS) and decision models (DCS_DECIDE_MODELS), with accuracy,
+# confidence, Brier score and log loss; one Parquet file per run.
+calibration-bench: $(ARTIFACT)
+	@test -n "$(DCS_CHOOSE_MODELS)$(DCS_DECIDE_MODELS)" || \
+	  { echo "set DCS_CHOOSE_MODELS or DCS_DECIDE_MODELS to GGUF paths separated by ':'" >&2; exit 1; }
+	@mkdir -p build/bench
+	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS); SET dcs_context_tokens = 2048;"; \
+	  cat test/bench/seizure_cases.sql test/bench/dcs_calibration.sql; } | \
+	  DCS_BENCH_OUT=build/bench/dcs_calibration-$$(date +%Y%m%dT%H%M%S).parquet $(DUCKDB) -unsigned
 prefill-sanitize: build/asan/lfm2_prefill_test
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/asan/lfm2_prefill_test "$(LFM2_MODEL)" smoke
 

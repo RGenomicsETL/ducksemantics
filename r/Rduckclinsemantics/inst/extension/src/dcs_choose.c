@@ -4,9 +4,11 @@
  * The reply is constrained to exactly one element of `choices`, so the result
  * is always a value the caller listed. dcs_choose_stats returns the same
  * decision with its token counts, timings and rates, and
- * dcs_choose_probabilities returns the probability of every choice. Runtime
- * settings are read once per query: dcs_context_tokens, dcs_threads,
- * dcs_gpu_layers.
+ * dcs_choose_probabilities returns the probability of every choice.
+ * dcs_decide(model, state, question, options) asks a decision model, a GGUF
+ * with a trained decision head, for the probability of every option in one
+ * pass. Runtime settings are read once per query: dcs_context_tokens,
+ * dcs_threads, dcs_gpu_layers.
  */
 #include "dcs_llm.h"
 #include "duckdb_extension.h"
@@ -61,6 +63,36 @@ static void set_rate(duckdb_vector vector, idx_t row, uint64_t work, double seco
 
 #define DCS_MAX_CHOICES 256
 #define DCS_MAX_PATH 4096
+
+/* DuckDB flattens the arguments of a scalar function but not the vectors
+ * nested in them: the child of a list or map can be a constant or dictionary
+ * vector, whose data and validity are not indexed by entry. row_entries holds
+ * a flat copy of the entries of one row. */
+typedef struct {
+    duckdb_vector flat;
+    duckdb_selection_vector selection;
+} row_entries;
+
+static bool entries_open(row_entries *entries, duckdb_vector child) {
+    duckdb_logical_type type = duckdb_vector_get_column_type(child);
+    entries->flat = type ? duckdb_create_vector(type, DCS_MAX_CHOICES) : NULL;
+    entries->selection = duckdb_create_selection_vector(DCS_MAX_CHOICES);
+    if (type) duckdb_destroy_logical_type(&type);
+    return entries->flat && entries->selection;
+}
+
+static void entries_close(row_entries *entries) {
+    if (entries->selection) duckdb_destroy_selection_vector(entries->selection);
+    if (entries->flat) duckdb_destroy_vector(&entries->flat);
+}
+
+/* Copies the entries of `list`, at most DCS_MAX_CHOICES of them, to the start
+ * of entries->flat. */
+static void entries_load(row_entries *entries, duckdb_vector child, duckdb_list_entry list) {
+    sel_t *selection = duckdb_selection_vector_get_data_ptr(entries->selection);
+    for (idx_t i = 0; i < list.length; i++) selection[i] = (sel_t)(list.offset + i);
+    duckdb_vector_copy_sel(child, entries->flat, entries->selection, list.length, 0, 0);
+}
 
 /* Loaded models live for the process: one handle per file identity and
  * runtime settings. */
@@ -160,7 +192,8 @@ static void choose_bind(duckdb_bind_info info) {
     duckdb_scalar_function_set_bind_data_copy(info, options_copy);
 }
 
-static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+static void choose_rows(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output,
+                        row_entries *entries) {
     const dcs_llm_options *options = duckdb_scalar_function_get_bind_data(info);
     void *tag = duckdb_scalar_function_get_extra_info(info);
     bool profiled = tag == &stats_tag;
@@ -175,11 +208,11 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
     duckdb_string_t *models = duckdb_vector_get_data(model_vector);
     duckdb_string_t *prompts = duckdb_vector_get_data(prompt_vector);
     duckdb_list_entry *lists = duckdb_vector_get_data(choices_vector);
-    duckdb_string_t *elements = duckdb_vector_get_data(child);
+    duckdb_string_t *elements;
     uint64_t *model_valid = duckdb_vector_get_validity(model_vector);
     uint64_t *prompt_valid = duckdb_vector_get_validity(prompt_vector);
     uint64_t *choices_valid = duckdb_vector_get_validity(choices_vector);
-    uint64_t *child_valid = duckdb_vector_get_validity(child);
+    uint64_t *child_valid;
     idx_t rows = duckdb_data_chunk_get_size(input);
     const char *choices[DCS_MAX_CHOICES];
     size_t lengths[DCS_MAX_CHOICES];
@@ -227,13 +260,16 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
             duckdb_scalar_function_set_error(info, "choices must hold between 1 and 256 strings");
             return;
         }
+        entries_load(entries, child, list);
+        elements = duckdb_vector_get_data(entries->flat);
+        child_valid = duckdb_vector_get_validity(entries->flat);
         for (idx_t i = 0; i < list.length; i++) {
-            if (child_valid && !duckdb_validity_row_is_valid(child_valid, list.offset + i)) {
+            if (child_valid && !duckdb_validity_row_is_valid(child_valid, i)) {
                 duckdb_scalar_function_set_error(info, "choices must not contain NULL");
                 return;
             }
-            choices[i] = duckdb_string_t_data(&elements[list.offset + i]);
-            lengths[i] = duckdb_string_t_length(elements[list.offset + i]);
+            choices[i] = duckdb_string_t_data(&elements[i]);
+            lengths[i] = duckdb_string_t_length(elements[i]);
         }
         start = monotonic_seconds();
         llm = model_get(path, options, error);
@@ -296,6 +332,155 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
     }
 }
 
+static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+    row_entries entries;
+    if (entries_open(&entries, duckdb_list_vector_get_child(duckdb_data_chunk_get_vector(input, 2)))) {
+        choose_rows(info, input, output, &entries);
+    } else {
+        duckdb_scalar_function_set_error(info, "out of memory for choices");
+    }
+    entries_close(&entries);
+}
+
+static char described_tag;
+
+/* dcs_decide(model, state, question, options): one pass of a decision model.
+ * `options` is a list of keys, or a map from key to description. */
+static void decide_rows(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output,
+                        row_entries *entries) {
+    const dcs_llm_options *options = duckdb_scalar_function_get_bind_data(info);
+    bool described = duckdb_scalar_function_get_extra_info(info) == &described_tag;
+    duckdb_vector vectors[4];
+    duckdb_string_t *texts[3];
+    uint64_t *valid[4];
+    duckdb_vector child, key_vector;
+    duckdb_list_entry *lists;
+    duckdb_string_t *keys, *descriptions = NULL;
+    uint64_t *key_valid, *description_valid = NULL;
+    idx_t rows = duckdb_data_chunk_get_size(input);
+    idx_t written = 0;
+    const char *key_data[DCS_MAX_CHOICES], *description_data[DCS_MAX_CHOICES];
+    size_t key_length[DCS_MAX_CHOICES], description_length[DCS_MAX_CHOICES];
+    double probabilities[DCS_MAX_CHOICES];
+    char error[DCS_LLM_ERROR_SIZE] = "";
+    char path[DCS_MAX_PATH + 1];
+
+    if (!options) {
+        duckdb_scalar_function_set_error(info, "dcs_decide has no bound settings");
+        return;
+    }
+    for (unsigned v = 0; v < 4; v++) {
+        vectors[v] = duckdb_data_chunk_get_vector(input, v);
+        valid[v] = duckdb_vector_get_validity(vectors[v]);
+        if (v < 3) texts[v] = duckdb_vector_get_data(vectors[v]);
+    }
+    lists = duckdb_vector_get_data(vectors[3]);
+    child = duckdb_list_vector_get_child(vectors[3]);
+    for (idx_t row = 0; row < rows; row++) {
+        duckdb_list_entry list;
+        duckdb_vector entry, out_keys;
+        double *out_values;
+        size_t path_length;
+        const char *path_data;
+        dcs_llm *llm;
+        bool null = false;
+        /* A NULL argument gives a NULL decision; its row data is undefined. */
+        for (unsigned v = 0; v < 4; v++) null = null || (valid[v] && !duckdb_validity_row_is_valid(valid[v], row));
+        if (null) {
+            set_null(output, row);
+            ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] = (duckdb_list_entry) {written, 0};
+            continue;
+        }
+        list = lists[row];
+        path_length = duckdb_string_t_length(texts[0][row]);
+        path_data = duckdb_string_t_data(&texts[0][row]);
+        if (!path_length || path_length > DCS_MAX_PATH || memchr(path_data, 0, path_length)) {
+            duckdb_scalar_function_set_error(info, "invalid GGUF model path");
+            return;
+        }
+        memcpy(path, path_data, path_length);
+        path[path_length] = 0;
+        if (!list.length || list.length > DCS_MAX_CHOICES) {
+            duckdb_scalar_function_set_error(info, "options must hold between 1 and 256 entries");
+            return;
+        }
+        entries_load(entries, child, list);
+        key_vector = described ? duckdb_struct_vector_get_child(entries->flat, 0) : entries->flat;
+        keys = duckdb_vector_get_data(key_vector);
+        key_valid = duckdb_vector_get_validity(key_vector);
+        if (described) {
+            duckdb_vector description_vector = duckdb_struct_vector_get_child(entries->flat, 1);
+            descriptions = duckdb_vector_get_data(description_vector);
+            description_valid = duckdb_vector_get_validity(description_vector);
+        }
+        for (idx_t i = 0; i < list.length; i++) {
+            if (key_valid && !duckdb_validity_row_is_valid(key_valid, i)) {
+                duckdb_scalar_function_set_error(info, "options must not contain NULL");
+                return;
+            }
+            key_data[i] = duckdb_string_t_data(&keys[i]);
+            key_length[i] = duckdb_string_t_length(keys[i]);
+            /* An option without a description is named by its key alone. */
+            description_data[i] = NULL;
+            description_length[i] = 0;
+            if (described && (!description_valid || duckdb_validity_row_is_valid(description_valid, i))) {
+                description_data[i] = duckdb_string_t_data(&descriptions[i]);
+                description_length[i] = duckdb_string_t_length(descriptions[i]);
+            }
+        }
+        llm = model_get(path, options, error);
+        if (!llm || dcs_llm_decide(llm, duckdb_string_t_data(&texts[1][row]), duckdb_string_t_length(texts[1][row]),
+                                   duckdb_string_t_data(&texts[2][row]), duckdb_string_t_length(texts[2][row]),
+                                   key_data, key_length, description_data, description_length,
+                                   (size_t)list.length, probabilities, NULL, error) != 0) {
+            duckdb_scalar_function_set_error(info, error);
+            return;
+        }
+        if (duckdb_list_vector_reserve(output, written + list.length) != DuckDBSuccess) {
+            duckdb_scalar_function_set_error(info, "out of memory for option probabilities");
+            return;
+        }
+        /* One map entry per option, in the order the caller listed them. */
+        entry = duckdb_list_vector_get_child(output);
+        out_keys = duckdb_struct_vector_get_child(entry, 0);
+        out_values = duckdb_vector_get_data(duckdb_struct_vector_get_child(entry, 1));
+        for (idx_t i = 0; i < list.length; i++) {
+            duckdb_vector_assign_string_element_len(out_keys, written + i, key_data[i], key_length[i]);
+            out_values[written + i] = probabilities[i];
+        }
+        ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] = (duckdb_list_entry) {written, list.length};
+        written += list.length;
+        duckdb_list_vector_set_size(output, written);
+    }
+}
+
+static void decide(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+    row_entries entries;
+    if (entries_open(&entries, duckdb_list_vector_get_child(duckdb_data_chunk_get_vector(input, 3)))) {
+        decide_rows(info, input, output, &entries);
+    } else {
+        duckdb_scalar_function_set_error(info, "out of memory for options");
+    }
+    entries_close(&entries);
+}
+
+static duckdb_state add_decide(duckdb_scalar_function_set set, duckdb_logical_type text,
+                               duckdb_logical_type options, duckdb_logical_type result, void *tag) {
+    duckdb_scalar_function function = duckdb_create_scalar_function();
+    duckdb_state status;
+    if (!function) return DuckDBError;
+    duckdb_scalar_function_set_name(function, "dcs_decide");
+    for (unsigned i = 0; i < 3; i++) duckdb_scalar_function_add_parameter(function, text);
+    duckdb_scalar_function_add_parameter(function, options);
+    duckdb_scalar_function_set_return_type(function, result);
+    duckdb_scalar_function_set_bind(function, choose_bind);
+    duckdb_scalar_function_set_function(function, decide);
+    duckdb_scalar_function_set_extra_info(function, tag, NULL);
+    status = duckdb_add_scalar_function_to_set(set, function);
+    duckdb_destroy_scalar_function(&function);
+    return status;
+}
+
 static bool register_setting(duckdb_connection connection, duckdb_logical_type type, const char *name,
                              int32_t initial, const char *description) {
     duckdb_config_option option = duckdb_create_config_option();
@@ -356,8 +541,10 @@ duckdb_state dcs_register_choose(duckdb_connection connection) {
     duckdb_logical_type stats = text ? stats_type(text) : NULL;
     duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
     duckdb_logical_type scores = text && real ? duckdb_create_map_type(text, real) : NULL;
+    duckdb_logical_type described = text ? duckdb_create_map_type(text, text) : NULL;
+    duckdb_scalar_function_set decide_set = duckdb_create_scalar_function_set("dcs_decide");
     duckdb_state status = DuckDBError;
-    if (list && integer && stats && scores &&
+    if (list && integer && stats && scores && described && decide_set &&
         register_setting(connection, integer, "dcs_context_tokens", 4096,
                          "Context window, in tokens, of models opened by dcs_ functions; rounded up to a multiple of 256") &&
         register_setting(connection, integer, "dcs_threads", 0,
@@ -365,9 +552,15 @@ duckdb_state dcs_register_choose(duckdb_connection connection) {
         register_setting(connection, integer, "dcs_gpu_layers", 0,
                          "Model layers offloaded to a GPU backend; 0 runs on CPU") &&
         register_variant(connection, "dcs_choose", text, list, text, NULL) == DuckDBSuccess &&
-        register_variant(connection, "dcs_choose_stats", text, list, stats, &stats_tag) == DuckDBSuccess) {
-        status = register_variant(connection, "dcs_choose_probabilities", text, list, scores, &probability_tag);
+        register_variant(connection, "dcs_choose_stats", text, list, stats, &stats_tag) == DuckDBSuccess &&
+        register_variant(connection, "dcs_choose_probabilities", text, list, scores, &probability_tag) ==
+            DuckDBSuccess &&
+        add_decide(decide_set, text, list, scores, NULL) == DuckDBSuccess &&
+        add_decide(decide_set, text, described, scores, &described_tag) == DuckDBSuccess) {
+        status = duckdb_register_scalar_function_set(connection, decide_set);
     }
+    if (decide_set) duckdb_destroy_scalar_function_set(&decide_set);
+    if (described) duckdb_destroy_logical_type(&described);
     if (scores) duckdb_destroy_logical_type(&scores);
     if (real) duckdb_destroy_logical_type(&real);
     if (stats) duckdb_destroy_logical_type(&stats);

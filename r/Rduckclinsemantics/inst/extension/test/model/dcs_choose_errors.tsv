@@ -3,3 +3,4 @@ SELECT dcs_choose(getenv('DCS_CHOOSE_MODEL'), 'x', ['a', '']);	a choice must not
 SET dcs_context_tokens = 256; SELECT dcs_choose(getenv('DCS_CHOOSE_MODEL'), repeat('word ', 400), ['a', 'b']);	does not fit the context of 256 tokens
 SELECT dcs_choose_probabilities(getenv('DCS_CHOOSE_MODEL'), 'x', ['a', 'a']);	choices must be distinct
 SET dcs_context_tokens = 256; SELECT dcs_choose_probabilities(getenv('DCS_CHOOSE_MODEL'), repeat('word ', 400), ['a', 'b']);	does not fit the context of 256 tokens
+SELECT dcs_decide(getenv('DCS_CHOOSE_MODEL'), 's', 'q', ['a', 'b']);	the model has no decision head; use dcs_choose_probabilities

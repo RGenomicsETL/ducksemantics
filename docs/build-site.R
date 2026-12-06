@@ -28,12 +28,13 @@ local({
     "r/Rduckclinsemantics/README.Rmd" = "r/Rduckclinsemantics/README.md"
   )
   required_claims <- list(
-    "README.md" = c("MONDO:0005068", "dcs_choose_probabilities", "dcs_fhir_codings", "dcs_embed"),
+    "README.md" = c("MONDO:0005068", "dcs_choose_probabilities", "dcs_decide", "dcs_fhir_codings",
+                    "dcs_embed"),
     "r/Rduckclinsemantics/README.md" = c("must exactly equal its source-document span",
                                          "holdout_release_id"),
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
-                                 "logits_digest", "Determinism"),
+                                 "logits_digest", "Determinism", "Decision models"),
     "docs/semantic-sql.md" = c("dcs_semsql_resolve", "MONDO:0005068"),
     "docs/sql-macros.md" = c("dcs_annotate", "dcs_as_of", "ASOF JOIN"),
     "docs/clinical-data.md" = c("dcs_fhir_codings", "FHIR REST server"),

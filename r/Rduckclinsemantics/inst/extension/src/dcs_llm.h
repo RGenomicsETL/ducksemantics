@@ -63,6 +63,23 @@ int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt
                                  const size_t *choice_len, size_t n_choices, double *probabilities,
                                  dcs_llm_stats *stats, char *error);
 
+/* One pass of a decision model: a GGUF model with a trained decision head.
+ * Fills `probabilities[i]` with the probability of option `i` for `question`
+ * given `state`. An option is a key and an optional description;
+ * `descriptions` may be NULL, and so may any of its entries. The values sum to
+ * one. Returns 0, or -1 with `error` filled.
+ *
+ * The whole prompt is evaluated in one batch with no KV reuse. In `stats`,
+ * prompt_tokens, threads and prefill_seconds describe that pass, and
+ * logits_digest is the FNV-1a 64 of the option scores.
+ *
+ * dcs_llm_choose and dcs_llm_choice_probabilities reject a decision model,
+ * and this function rejects a model without a decision head. */
+int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char *question, size_t question_len,
+                   const char *const *keys, const size_t *key_len, const char *const *descriptions,
+                   const size_t *description_len, size_t n_options, double *probabilities, dcs_llm_stats *stats,
+                   char *error);
+
 #ifdef __cplusplus
 }
 #endif

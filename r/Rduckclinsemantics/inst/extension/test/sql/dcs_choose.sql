@@ -33,3 +33,11 @@ SELECT CASE WHEN dcs_choose_probabilities(NULL, 'x', ['a', 'b']) IS NULL
 SELECT CASE WHEN count(*) FILTER (WHERE dcs_choose_probabilities(NULL, text, ['a']) IS NULL) = 3
   THEN true ELSE error('dcs_choose_probabilities NULL lanes') END
 FROM (VALUES ('a'), ('b'), (NULL)) t(text);
+SELECT CASE WHEN dcs_decide(NULL, 's', 'q', ['a', 'b']) IS NULL
+  AND dcs_decide('/no/model.gguf', NULL, 'q', ['a']) IS NULL
+  AND dcs_decide('/no/model.gguf', 's', NULL, ['a']) IS NULL
+  AND dcs_decide('/no/model.gguf', 's', 'q', NULL::VARCHAR[]) IS NULL
+  AND dcs_decide('/no/model.gguf', 's', 'q', NULL::MAP(VARCHAR, VARCHAR)) IS NULL
+  AND typeof(dcs_decide(NULL, 's', 'q', ['a'])) = 'MAP(VARCHAR, DOUBLE)'
+  AND typeof(dcs_decide(NULL, 's', 'q', MAP {'a': 'first'})) = 'MAP(VARCHAR, DOUBLE)'
+  THEN true ELSE error('dcs_decide NULL propagation and type') END;

@@ -34,6 +34,7 @@ Run the commands in this reference from the repository root.
 | `dcs_next_token_logits(path VARCHAR, prompt VARCHAR, token_ids INTEGER[])` | Diagnostic raw next-token logits in requested-id order as `FLOAT[]`; used by regression oracles |
 | `dcs_choose(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The one element of `choices` a local chat model selects, as `VARCHAR` |
 | `dcs_choose_probabilities(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The probability of every element of `choices`, as `MAP(VARCHAR, DOUBLE)` |
+| `dcs_decide(path VARCHAR, state VARCHAR, question VARCHAR, options VARCHAR[] or MAP(VARCHAR, VARCHAR))` | The probability of every option from a decision model, as `MAP(VARCHAR, DOUBLE)` |
 | `dcs_choose_stats(path VARCHAR, prompt VARCHAR, choices VARCHAR[])` | The same decision with token counts, timings and rates in a scalar `STRUCT` |
 
 ```sql
@@ -127,6 +128,65 @@ dropped mass. `dcs_choose` follows the most probable token at each step; when
 a choice spans several tokens, its answer can differ from the most probable
 choice in this map. NULL handling, errors, settings and KV reuse are those of
 `dcs_choose`.
+
+### Decision models
+
+A decision model is a GGUF model with a trained decision head. It reads a
+state, a question and the options, and returns one score per option in a
+single forward pass; no text is generated. `dcs_decide(path, state, question,
+options)` returns the softmax of those scores as a `MAP(VARCHAR, DOUBLE)` with
+one entry per option, in the listed order. The values sum to one.
+
+`options` is a list of keys, or a map from each key to a description of what
+the option means. A NULL description names the option by its key alone.
+
+```sql
+SET dcs_context_tokens = 2048;
+SELECT dcs_decide('Clef-Flash-Q4_K_M.gguf',
+  'Adult with progressive ataxia and peripheral neuropathy. Mother had epilepsy.',
+  'Status of the phenotype Seizure (HP:0001250) in the patient.',
+  MAP {'present': 'The patient has seizures.',
+       'absent': 'The text excludes seizures in the patient.',
+       'family': 'Only a relative of the patient has seizures.',
+       'not_mentioned': 'The text does not mention seizures.'}) AS p;
+```
+
+```
+{present=0.02216382715902643, absent=0.26480626692368353, family=0.5384573295201587, not_mentioned=0.17457257639713128}
+```
+
+The supported head is Clef (`ggml-org/Clef-Flash-GGUF` and
+`ggml-org/Clef-GGUF`). The prompt layout comes from the decision template
+stored in the model file, and the softmax uses the temperature the file
+records, or one when it records none. `dcs_decide` rejects a model without a
+decision head, and `dcs_choose` and `dcs_choose_probabilities` reject a
+decision model.
+
+The head reads the whole prompt in one batch, so the prompt must fit
+`dcs_context_tokens` and nothing is reused between rows. A NULL argument gives
+a NULL result. `options` holds 1 to 256 distinct, non-empty keys.
+
+`make calibration-bench` scores the twelve labelled cases of
+`test/bench/seizure_cases.sql` with chat models (`DCS_CHOOSE_MODELS`, through
+`dcs_choose_probabilities`) and decision models (`DCS_DECIDE_MODELS`, through
+`dcs_decide`), and writes every probability to Parquet. One run on Linux
+x86-64 CPU, Q4_K_M files, 10 threads:
+
+| Kind | Model | Correct | Mean confidence | Brier | Log loss |
+|---|---|---|---|---|---|
+| chat | Qwen3-4B-Instruct-2507 | 12/12 | 0.974 | 0.016 | 0.031 |
+| chat | MedGemma 2 E4B | 9/12 | 0.963 | 0.443 | 3.066 |
+| decision | Clef-Flash | 11/12 | 0.819 | 0.242 | 0.513 |
+
+Confidence is the largest probability. MedGemma 2 is wrong on three cases
+while giving the correct label at most 0.0003; Clef-Flash is wrong on one, at
+0.938 for its answer and 0.029 for the correct one. Twelve cases on one
+phenotype are a smoke test: they do not rank these models and do not show
+that any of them is calibrated.
+
+`make test` runs the `dcs_decide` cases of `test/decide` when
+`DCS_DECIDE_MODEL` names a decision model GGUF. They pass with Clef-Flash
+Q4_K_M on Linux x86-64 CPU. Clef, image input and GPU offload are unverified.
 
 ### Speed measurements
 

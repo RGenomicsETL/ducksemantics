@@ -9,6 +9,9 @@
 - Add `dcs_choose(model, prompt, choices)`: a local chat model selects exactly
   one of the listed strings, with the settings `dcs_context_tokens`,
   `dcs_threads` and `dcs_gpu_layers`.
+- Add `dcs_decide()`, which asks a decision model (a GGUF with a trained
+  decision head, such as Clef-Flash) for the probability of every option in
+  one forward pass.
 - Add `dcs_choose_probabilities()`, which returns the model's probability for
   every listed choice.
 - Add `dcs_choose_stats()`, which returns the decision with prompt, reused,

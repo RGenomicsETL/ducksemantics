@@ -161,6 +161,19 @@ else
     echo "skip test/model (set DCS_CHOOSE_MODEL to a chat model GGUF)"
 fi
 
+# Cases that run a decision model need a GGUF with a decision head.
+if [ -n "${DCS_DECIDE_MODEL:-}" ]; then
+    if [ -f "$DCS_DECIDE_MODEL" ]; then
+        scripts test/decide/*.sql
+        errors test/decide/dcs_decide_errors.tsv
+    else
+        echo "FAIL DCS_DECIDE_MODEL is not a file: $DCS_DECIDE_MODEL"
+        failed=1
+    fi
+else
+    echo "skip test/decide (set DCS_DECIDE_MODEL to a decision model GGUF)"
+fi
+
 # Ontology joins need the SemanticSQL Mondo database and DuckDB's sqlite
 # extension, installed beforehand.
 if [ -n "${DCS_MONDO_DB:-}" ]; then

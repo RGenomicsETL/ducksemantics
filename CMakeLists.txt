@@ -42,7 +42,7 @@ add_library(dcs_llm STATIC
 set_target_properties(dcs_llm PROPERTIES
   CXX_STANDARD 17
   CXX_STANDARD_REQUIRED YES)
-target_include_directories(dcs_llm PRIVATE src "${LLAMA_DIR}/common" "${LLAMA_DIR}/vendor")
+target_include_directories(dcs_llm PRIVATE src "${LLAMA_DIR}/common" "${LLAMA_DIR}/vendor" "${LLAMA_DIR}/src")
 target_link_libraries(dcs_llm PRIVATE llama)
 
 # Native Make and distribution CMake compile the same canonical translation units.

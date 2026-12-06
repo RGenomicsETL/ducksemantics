@@ -96,3 +96,6 @@ ATTACH ':memory:' AS empty; FROM dcs.dcs_semsql_labels('empty');	Table with name
 SELECT dcs_choose_probabilities('build/fixtures/does_not_exist.gguf', 'x', ['a', 'b']);	cannot stat GGUF model
 SELECT dcs_choose_probabilities('build/fixtures/valid.gguf', 'x', []::VARCHAR[]);	choices must hold between 1 and 256 strings
 SELECT dcs_choose_probabilities('build/fixtures/valid.gguf', 'x', ['a', NULL]);	choices must not contain NULL
+SELECT dcs_decide('build/fixtures/does_not_exist.gguf', 's', 'q', ['a', 'b']);	cannot stat GGUF model
+SELECT dcs_decide('build/fixtures/valid.gguf', 's', 'q', []::VARCHAR[]);	options must hold between 1 and 256 entries
+SELECT dcs_decide('build/fixtures/valid.gguf', 's', 'q', ['a', NULL]);	options must not contain NULL
