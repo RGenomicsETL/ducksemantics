@@ -4,16 +4,7 @@
 -- argument, so one set of macros serves any number of attached ontologies and
 -- reads them in place.
 --
--- The macros live in an in-memory catalog named `dcs`. The extension attaches
--- it and runs this file at LOAD; to use the file without the extension, run it
--- with the DuckDB CLI `.read sql/semsql.sql`. A database attached as `dcs`
--- that is not in memory is an error, so the macros never persist into a user
--- file. Macros call each other through the `dcs.` qualifier because DuckDB
--- resolves names inside a macro body against the search path of the caller,
--- not the catalog of the macro.
-SELECT error('a database attached as dcs is not in memory; detach it before loading duckclinsemantics')
-FROM duckdb_databases() WHERE database_name = 'dcs' AND path IS NOT NULL;
-ATTACH IF NOT EXISTS ':memory:' AS dcs;
+-- The macros live in the `dcs` catalog that sql/catalog.sql attaches.
 
 -- Quoted `catalog.table` reference for query_table().
 CREATE OR REPLACE MACRO dcs.main.dcs_semsql_table(db, name) AS

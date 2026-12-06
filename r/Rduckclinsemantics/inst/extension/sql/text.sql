@@ -3,13 +3,13 @@
 
 -- Lower case, every run of characters that are not Unicode letters or digits
 -- as one space, trimmed.
-CREATE OR REPLACE MACRO dcs_normalize(t) AS
+CREATE OR REPLACE MACRO dcs.main.dcs_normalize(t) AS
   trim(regexp_replace(lower(t), '[^\p{L}\p{N}]+', ' ', 'g'));
 
 -- Word tokens of `t`: runs of Unicode letters and digits. Offsets count
 -- characters and are half-open:
 -- substr(t, start_offset + 1, end_offset - start_offset) is the token.
-CREATE OR REPLACE MACRO dcs_text_tokens(t) AS TABLE
+CREATE OR REPLACE MACRO dcs.main.dcs_text_tokens(t) AS TABLE
   WITH parts AS (
     SELECT regexp_extract_all(t, '[\p{L}\p{N}]+') AS tokens,
            regexp_split_to_array(t, '[\p{L}\p{N}]+') AS gaps
@@ -29,8 +29,8 @@ CREATE OR REPLACE MACRO dcs_text_tokens(t) AS TABLE
 -- a relation with columns node_id and alias. A span is at most `max_tokens`
 -- tokens long. A match inside a longer match is dropped, so the result holds
 -- the longest matches only.
-CREATE OR REPLACE MACRO dcs_annotate(t, aliases, max_tokens := 8) AS TABLE
-  WITH token AS (SELECT * FROM dcs_text_tokens(t)),
+CREATE OR REPLACE MACRO dcs.main.dcs_annotate(t, aliases, max_tokens := 8) AS TABLE
+  WITH token AS (SELECT * FROM dcs.dcs_text_tokens(t)),
   span AS (
     SELECT a.start_offset, b.end_offset,
            substr(t, a.start_offset + 1, b.end_offset - a.start_offset) AS span
@@ -40,7 +40,7 @@ CREATE OR REPLACE MACRO dcs_annotate(t, aliases, max_tokens := 8) AS TABLE
   hit AS (
     SELECT DISTINCT s.start_offset, s.end_offset, s.span, d.node_id
     FROM span s
-    JOIN query_table(aliases) d ON dcs_normalize(d.alias) = dcs_normalize(s.span)
+    JOIN query_table(aliases) d ON dcs.dcs_normalize(d.alias) = dcs.dcs_normalize(s.span)
   )
   SELECT node_id, span, start_offset, end_offset
   FROM hit h

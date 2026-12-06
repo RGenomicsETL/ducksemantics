@@ -9,6 +9,7 @@ local({
     "docs/semantic-relations.md" = "semantic-relations.html",
     "docs/native-kernels.md" = "native-kernels.html",
     "docs/semantic-sql.md" = "semantic-sql.html",
+    "docs/sql-macros.md" = "sql-macros.html",
     "docs/clinical-data.md" = "clinical-data.html",
     "docs/roadmap.md" = "roadmap.html"
   )
@@ -18,6 +19,7 @@ local({
     "docs/semantic-relations.md" = "Relations",
     "docs/native-kernels.md" = "Kernels",
     "docs/semantic-sql.md" = "SemanticSQL",
+    "docs/sql-macros.md" = "Text and time",
     "docs/clinical-data.md" = "Clinical data",
     "docs/roadmap.md" = "Roadmap"
   )
@@ -32,6 +34,7 @@ local({
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
                                  "logits_digest", "Determinism"),
     "docs/semantic-sql.md" = c("dcs_semsql_resolve", "MONDO:0005068"),
+    "docs/sql-macros.md" = c("dcs_annotate", "dcs_as_of", "ASOF JOIN"),
     "docs/clinical-data.md" = c("dcs_fhir_codings", "FHIR REST server"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )

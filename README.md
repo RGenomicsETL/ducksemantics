@@ -621,8 +621,10 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
 - [SemanticSQL ontologies](docs/semantic-sql.md) documents the
   `dcs_semsql_*` macros: concept resolution, codes and closure over an
   attached SemanticSQL database.
-- [Clinical data](docs/clinical-data.md) documents the FHIR and OMOP
-  SQL bindings and a FHIR REST server and client in SQL over ducknng.
+- [Text and temporal macros](docs/sql-macros.md) documents lexical
+  annotation and as-of queries over append-only statements.
+- [Clinical data](docs/clinical-data.md) documents the FHIR and OMOP SQL
+  bindings and a FHIR REST server and client in SQL over ducknng.
 - [R package walkthrough](r/Rduckclinsemantics/README.md) exercises
   acceptance, rejection and release-cutoff behavior without model
   weights.

@@ -39,10 +39,11 @@ instance, and goes away with the instance. LOAD stops with an error if a
 database attached as `dcs` is not in memory, so the macros never persist into a
 user file. A read-only instance (`duckdb -readonly`, `access_mode =
 'read_only'`) cannot attach an in-memory database; there LOAD succeeds without
-the `dcs_semsql_*` macros.
+the SQL macros.
 
-The SQL file runs without the extension as well:
-`duckdb -c ".read sql/semsql.sql"`.
+The SQL files run without the extension as well. Read `sql/catalog.sql`, which
+attaches the catalog, and then `sql/semsql.sql`:
+`duckdb -cmd ".read sql/catalog.sql" -cmd ".read sql/semsql.sql"`.
 
 ## Concept resolution
 

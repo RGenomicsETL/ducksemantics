@@ -90,11 +90,11 @@ else
     echo "skip test/semsql/cases.sql (sqlite): the DuckDB sqlite extension is not installed"
 fi
 
-# The committed header matches the SemanticSQL macro file.
-if (cd "$root" && sh scripts/embed_sql.sh sql/semsql.sql dcs_semsql_sql | cmp -s - src/semsql_sql.h); then
-    echo "ok   src/semsql_sql.h matches sql/semsql.sql"
+# The committed header matches the SQL files of sql/load.list.
+if (cd "$root" && sh scripts/embed_sql.sh dcs_sql $(cat "$root/sql/load.list") | cmp -s - src/dcs_sql.h); then
+    echo "ok   src/dcs_sql.h matches sql/load.list"
 else
-    echo "FAIL src/semsql_sql.h is stale; run make src/semsql_sql.h"
+    echo "FAIL src/dcs_sql.h is stale; run make src/dcs_sql.h"
     failed=1
 fi
 
@@ -108,7 +108,7 @@ else
     echo "FAIL LOAD with a file database named dcs: $output"
     failed=1
 fi
-if output=$(printf "LOAD '%s';\nSELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'dcs_semsql%%';\n" \
+if output=$(printf "LOAD '%s';\nSELECT count(*) FROM duckdb_functions() WHERE database_name = 'dcs';\n" \
         "$extension" | "$duckdb" -unsigned -bail -noheader -list -readonly "$work/dcs.db" 2>&1) &&
         [ "$output" = 0 ]; then
     echo "ok   LOAD in a read-only instance"

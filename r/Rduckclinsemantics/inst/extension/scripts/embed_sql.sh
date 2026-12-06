@@ -1,11 +1,11 @@
 #!/bin/sh
-# Write a C header that holds a SQL file as an array of lines, which keeps
-# every string literal under the 4095-byte ISO C limit.
-# Usage: sh scripts/embed_sql.sh <input.sql> <symbol>
+# Write a C header that holds SQL files, in the order given, as one array of
+# lines, which keeps every string literal under the 4095-byte ISO C limit.
+# Usage: sh scripts/embed_sql.sh <symbol> <file.sql>...
 set -eu
-input=$1
-symbol=$2
-printf '/* Generated from %s by scripts/embed_sql.sh. */\n' "$input"
+symbol=$1
+shift
+printf '/* Generated from %s by scripts/embed_sql.sh. */\n' "$*"
 printf 'static const char *const %s[] = {\n' "$symbol"
-sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/    "/' -e 's/$/\\n",/' "$input"
+sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/    "/' -e 's/$/\\n",/' "$@"
 printf '};\n'
