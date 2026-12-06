@@ -1,0 +1,5 @@
+condition_occurrence_id,person_id,condition_concept_id,condition_start_date,condition_end_date,condition_type_concept_id,condition_status_concept_id,visit_occurrence_id,condition_source_value,condition_source_concept_id
+101,1,2000000001,2024-02-10,,0,0,1001,I21.9,2000000011
+102,2,2000000002,2019-06-01,,0,0,1002,E11.9,2000000012
+103,3,2000000003,2023-09-15,,0,0,,I10,2000000013
+104,2,0,2015-01-20,2016-04-02,0,0,,essential htn,0

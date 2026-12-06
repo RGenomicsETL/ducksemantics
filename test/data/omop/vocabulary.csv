@@ -1,0 +1,7 @@
+vocabulary_id,vocabulary_name,vocabulary_reference,vocabulary_version,vocabulary_concept_id
+SNOMED,Systematic Nomenclature of Medicine - Clinical Terms,invented fixture,fixture,2000000901
+ICD10CM,International Classification of Diseases Tenth Revision Clinical Modification,invented fixture,fixture,2000000902
+LOINC,Logical Observation Identifiers Names and Codes,invented fixture,fixture,2000000903
+RxNorm,RxNorm,invented fixture,fixture,2000000904
+UCUM,Unified Code for Units of Measure,invented fixture,fixture,2000000905
+Local,Site-local codes,invented fixture,fixture,2000000906

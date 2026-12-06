@@ -1,0 +1,13 @@
+concept_id,concept_name,domain_id,vocabulary_id,concept_class_id,standard_concept,concept_code,valid_start_date,valid_end_date,invalid_reason
+2000000001,Myocardial infarction,Condition,SNOMED,Clinical Finding,S,22298006,1970-01-01,2099-12-31,
+2000000002,Diabetes mellitus type 2,Condition,SNOMED,Clinical Finding,S,44054006,1970-01-01,2099-12-31,
+2000000003,Hypertensive disorder,Condition,SNOMED,Clinical Finding,S,38341003,1970-01-01,2099-12-31,
+2000000011,"Acute myocardial infarction, unspecified",Condition,ICD10CM,5-char billing code,,I21.9,1970-01-01,2099-12-31,
+2000000012,Type 2 diabetes mellitus without complications,Condition,ICD10CM,4-char billing code,,E11.9,1970-01-01,2099-12-31,
+2000000013,Essential (primary) hypertension,Condition,ICD10CM,3-char billing code,,I10,1970-01-01,2099-12-31,
+2000000021,Creatinine [Mass/volume] in Serum or Plasma,Measurement,LOINC,Lab Test,S,2160-0,1970-01-01,2099-12-31,
+2000000022,Hemoglobin A1c/Hemoglobin.total in Blood,Measurement,LOINC,Lab Test,S,4548-4,1970-01-01,2099-12-31,
+2000000031,milligram per deciliter,Unit,UCUM,Unit,S,mg/dL,1970-01-01,2099-12-31,
+2000000032,percent,Unit,UCUM,Unit,S,%,1970-01-01,2099-12-31,
+2000000041,24 HR metformin hydrochloride 500 MG Extended Release Oral Tablet,Drug,RxNorm,Clinical Drug,S,860975,1970-01-01,2099-12-31,
+2000000051,Clinic glucose panel,Measurement,Local,Lab Test,,GLU-PANEL,1970-01-01,2099-12-31,

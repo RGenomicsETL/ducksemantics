@@ -8,13 +8,15 @@ local({
     "r/Rduckclinsemantics/README.md" = "r-package.html",
     "docs/semantic-relations.md" = "semantic-relations.html",
     "docs/native-kernels.md" = "native-kernels.html",
+    "docs/clinical-data.md" = "clinical-data.html",
     "docs/roadmap.md" = "roadmap.html"
   )
   navigation <- c(
     "README.md" = "Overview",
     "r/Rduckclinsemantics/README.md" = "R package",
     "docs/semantic-relations.md" = "Relations",
-    "docs/native-kernels.md" = "Kernels"
+    "docs/native-kernels.md" = "Kernels",
+    "docs/clinical-data.md" = "Clinical data"
   )
   generated <- c(
     "README.Rmd" = "README.md",
@@ -25,6 +27,7 @@ local({
     "r/Rduckclinsemantics/README.md" = c("walkthrough-h1", "state-abstained"),
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile"),
+    "docs/clinical-data.md" = c("dcs_fhir_codings", "FHIR REST server"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )
 
