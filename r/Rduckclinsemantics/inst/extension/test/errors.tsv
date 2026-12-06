@@ -99,3 +99,10 @@ SELECT dcs_choose_probabilities('build/fixtures/valid.gguf', 'x', ['a', NULL]);	
 SELECT dcs_decide('build/fixtures/does_not_exist.gguf', 's', 'q', ['a', 'b']);	cannot stat GGUF model
 SELECT dcs_decide('build/fixtures/valid.gguf', 's', 'q', []::VARCHAR[]);	options must hold between 1 and 256 entries
 SELECT dcs_decide('build/fixtures/valid.gguf', 's', 'q', ['a', NULL]);	options must not contain NULL
+SELECT dcs_decide('missing.gguf', 's', []);	dcs_decide requires between 1 and 256 questions
+SELECT dcs_decide('missing.gguf', 's', list_resize([dcs.dcs_boolean('q', 'text')], 257));	dcs_decide requires between 1 and 256 questions
+SELECT dcs_decide('missing.gguf', 's', [NULL]);	questions and their id, type, and question fields must not be NULL
+SELECT dcs_decide('missing.gguf', 's', [{'id': 'q', 'type': 'bad', 'question': 'text', 'options': NULL}]);	question type must be choice, boolean, or score
+SELECT dcs_decide('missing.gguf', 's', [{'id': 'q', 'type': 'boolean', 'question': 'text', 'options': MAP {'yes': NULL}}]);	boolean questions require NULL options
+SELECT dcs_decide('missing.gguf', 's', [dcs.dcs_choice('q', 'text', MAP {}::MAP(VARCHAR, VARCHAR))]);	options must hold between 1 and 256 entries
+SELECT dcs_decide('missing.gguf', 's', list_resize([dcs.dcs_boolean('q', 'text')], 129, dcs.dcs_boolean('q', 'text')));	dcs_decide requires at most 256 total options

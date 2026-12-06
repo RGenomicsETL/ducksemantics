@@ -1,4 +1,4 @@
-/* Generated from sql/catalog.sql sql/semsql.sql sql/text.sql sql/temporal.sql by scripts/embed_sql.sh. */
+/* Generated from sql/catalog.sql sql/decisions.sql sql/semsql.sql sql/text.sql sql/temporal.sql by scripts/embed_sql.sh. */
 static const char *const dcs_sql[] = {
     "-- The `dcs` catalog: an in-memory database that holds the SQL macros of\n",
     "-- DuckClinSemantics. The extension runs the files named in sql/load.list, in\n",
@@ -15,6 +15,21 @@ static const char *const dcs_sql[] = {
     "SELECT error('a database attached as dcs is not in memory; detach it before loading duckclinsemantics')\n",
     "FROM duckdb_databases() WHERE database_name = 'dcs' AND path IS NOT NULL;\n",
     "ATTACH IF NOT EXISTS ':memory:' AS dcs;\n",
+    "-- Typed fields for one joint decision-model request. Options are maps from\n",
+    "-- keys to descriptions; a NULL description names a choice by its key alone.\n",
+    "CREATE OR REPLACE MACRO dcs.main.dcs_choice(id, question, options) AS\n",
+    "  struct_pack(id := id::VARCHAR, type := 'choice', question := question::VARCHAR,\n",
+    "              options := options::MAP(VARCHAR, VARCHAR));\n",
+    "\n",
+    "-- Clef's noul question: the model template supplies true/false descriptions.\n",
+    "CREATE OR REPLACE MACRO dcs.main.dcs_boolean(id, question) AS\n",
+    "  struct_pack(id := id::VARCHAR, type := 'boolean', question := question::VARCHAR,\n",
+    "              options := NULL::MAP(VARCHAR, VARCHAR));\n",
+    "\n",
+    "-- A score is an ordered list of described levels, numbered from zero.\n",
+    "CREATE OR REPLACE MACRO dcs.main.dcs_score(id, question, levels) AS\n",
+    "  struct_pack(id := id::VARCHAR, type := 'score', question := question::VARCHAR,\n",
+    "              options := map(list_transform(range(len(levels)), lambda i: i::VARCHAR), levels::VARCHAR[]));\n",
     "-- SemanticSQL semantic layer: DuckDB macros over an attached SemanticSQL\n",
     "-- database (INCATools semantic-sql: `statements`, `entailed_edge`, `prefix`).\n",
     "-- Every table macro takes the catalog name of that database as its first\n",

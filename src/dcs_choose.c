@@ -42,6 +42,11 @@ static double monotonic_seconds(void) {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+static bool row_valid(duckdb_vector vector, idx_t row) {
+    uint64_t *validity = duckdb_vector_get_validity(vector);
+    return !validity || duckdb_validity_row_is_valid(validity, row);
+}
+
 static void set_null(duckdb_vector vector, idx_t row) {
     duckdb_vector_ensure_validity_writable(vector);
     duckdb_validity_set_row_invalid(duckdb_vector_get_validity(vector), row);
@@ -464,17 +469,190 @@ static void decide(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
     entries_close(&entries);
 }
 
+/* Joint questions use STRUCT(id, type, question, options). The two maps in
+ * the result retain caller order; inference canonicalizes the prompt. */
+static void decide_joint_rows(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output,
+                              row_entries *questions, row_entries *options) {
+    const dcs_llm_options *settings = duckdb_scalar_function_get_bind_data(info);
+    duckdb_vector model_vector = duckdb_data_chunk_get_vector(input, 0);
+    duckdb_vector state_vector = duckdb_data_chunk_get_vector(input, 1);
+    duckdb_vector question_vector = duckdb_data_chunk_get_vector(input, 2);
+    duckdb_string_t *models = duckdb_vector_get_data(model_vector);
+    duckdb_string_t *states = duckdb_vector_get_data(state_vector);
+    duckdb_list_entry *lists = duckdb_vector_get_data(question_vector);
+    duckdb_vector child = duckdb_list_vector_get_child(question_vector);
+    idx_t written_questions = 0, written_options = 0;
+    if (!settings) {
+        duckdb_scalar_function_set_error(info, "dcs_decide has no bound settings");
+        return;
+    }
+    for (idx_t row = 0; row < duckdb_data_chunk_get_size(input); row++) {
+        char error[DCS_LLM_ERROR_SIZE] = "", path[DCS_MAX_PATH + 1];
+        dcs_llm_question schema[DCS_MAX_CHOICES];
+        const char *keys[DCS_MAX_CHOICES], *descriptions[DCS_MAX_CHOICES];
+        size_t key_len[DCS_MAX_CHOICES], description_len[DCS_MAX_CHOICES];
+        double probabilities[DCS_MAX_CHOICES];
+        idx_t n_options = 0;
+        if (!row_valid(model_vector, row) || !row_valid(state_vector, row) || !row_valid(question_vector, row)) {
+            set_null(output, row);
+            ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] = (duckdb_list_entry){written_questions, 0};
+            continue;
+        }
+        const char *path_data = duckdb_string_t_data(&models[row]);
+        size_t path_len = duckdb_string_t_length(models[row]);
+        if (!path_len || path_len > DCS_MAX_PATH || memchr(path_data, 0, path_len)) {
+            duckdb_scalar_function_set_error(info, "invalid GGUF model path");
+            return;
+        }
+        memcpy(path, path_data, path_len);
+        path[path_len] = 0;
+        if (!lists[row].length || lists[row].length > DCS_MAX_CHOICES) {
+            duckdb_scalar_function_set_error(info, "dcs_decide requires between 1 and 256 questions");
+            return;
+        }
+        entries_load(questions, child, lists[row]);
+        duckdb_vector fields[4];
+        for (idx_t f = 0; f < 4; f++) fields[f] = duckdb_struct_vector_get_child(questions->flat, f);
+        duckdb_string_t *ids = duckdb_vector_get_data(fields[0]);
+        duckdb_string_t *types = duckdb_vector_get_data(fields[1]);
+        duckdb_string_t *texts = duckdb_vector_get_data(fields[2]);
+        for (idx_t q = 0; q < lists[row].length; q++) {
+            dcs_llm_question *question = &schema[q];
+            if (!row_valid(questions->flat, q) || !row_valid(fields[0], q) ||
+                !row_valid(fields[1], q) || !row_valid(fields[2], q)) {
+                duckdb_scalar_function_set_error(info, "questions and their id, type, and question fields must not be NULL");
+                return;
+            }
+            question->id = duckdb_string_t_data(&ids[q]);
+            question->id_len = duckdb_string_t_length(ids[q]);
+            question->question = duckdb_string_t_data(&texts[q]);
+            question->question_len = duckdb_string_t_length(texts[q]);
+            question->option_offset = n_options;
+            const char *type = duckdb_string_t_data(&types[q]);
+            idx_t length = duckdb_string_t_length(types[q]);
+            if (length == 7 && memcmp(type, "boolean", 7) == 0) {
+                question->kind = DCS_DECISION_BOOLEAN;
+            } else if (length == 5 && memcmp(type, "score", 5) == 0) {
+                question->kind = DCS_DECISION_SCORE;
+            } else if (length == 6 && memcmp(type, "choice", 6) == 0) {
+                question->kind = DCS_DECISION_CHOICE;
+            } else {
+                duckdb_scalar_function_set_error(info, "question type must be choice, boolean, or score");
+                return;
+            }
+            if (question->kind == DCS_DECISION_BOOLEAN) {
+                if (row_valid(fields[3], q)) {
+                    duckdb_scalar_function_set_error(info, "boolean questions require NULL options");
+                    return;
+                }
+                question->n_options = 2;
+                if (n_options + 2 <= DCS_MAX_CHOICES) {
+                    keys[n_options] = "false";
+                    key_len[n_options] = 5;
+                    keys[n_options + 1] = "true";
+                    key_len[n_options + 1] = 4;
+                    descriptions[n_options] = descriptions[n_options + 1] = NULL;
+                    description_len[n_options] = description_len[n_options + 1] = 0;
+                }
+            } else {
+                duckdb_list_entry list = row_valid(fields[3], q) ?
+                    ((duckdb_list_entry *)duckdb_vector_get_data(fields[3]))[q] : (duckdb_list_entry){0, 0};
+                question->n_options = list.length;
+                if (!list.length || list.length > DCS_MAX_CHOICES) {
+                    duckdb_scalar_function_set_error(info, "options must hold between 1 and 256 entries");
+                    return;
+                }
+                duckdb_vector option_child = duckdb_list_vector_get_child(fields[3]);
+                if (!options[q].flat && !entries_open(&options[q], option_child)) {
+                    duckdb_scalar_function_set_error(info, "out of memory for joint options");
+                    return;
+                }
+                entries_load(&options[q], option_child, list);
+                duckdb_vector kv = duckdb_struct_vector_get_child(options[q].flat, 0);
+                duckdb_vector dv = duckdb_struct_vector_get_child(options[q].flat, 1);
+                duckdb_string_t *ks = duckdb_vector_get_data(kv);
+                duckdb_string_t *ds = duckdb_vector_get_data(dv);
+                for (idx_t i = 0; i < list.length && n_options + i < DCS_MAX_CHOICES; i++) {
+                    if (!row_valid(options[q].flat, i) || !row_valid(kv, i)) {
+                        duckdb_scalar_function_set_error(info, "options must not contain NULL");
+                        return;
+                    }
+                    keys[n_options + i] = duckdb_string_t_data(&ks[i]);
+                    key_len[n_options + i] = duckdb_string_t_length(ks[i]);
+                    descriptions[n_options + i] = row_valid(dv, i) ? duckdb_string_t_data(&ds[i]) : NULL;
+                    description_len[n_options + i] = descriptions[n_options + i] ? duckdb_string_t_length(ds[i]) : 0;
+                }
+            }
+            n_options += question->n_options;
+            if (n_options > DCS_MAX_CHOICES) {
+                duckdb_scalar_function_set_error(info, "dcs_decide requires at most 256 total options");
+                return;
+            }
+        }
+        dcs_llm *llm = model_get(path, settings, error);
+        if (!llm || dcs_llm_decide_joint(llm, duckdb_string_t_data(&states[row]), duckdb_string_t_length(states[row]),
+                                        schema, lists[row].length, keys, key_len, descriptions, description_len,
+                                        n_options, probabilities, NULL, error) != 0) {
+            duckdb_scalar_function_set_error(info, error);
+            return;
+        }
+        if (duckdb_list_vector_reserve(output, written_questions + lists[row].length) != DuckDBSuccess) {
+            duckdb_scalar_function_set_error(info, "out of memory for joint decisions");
+            return;
+        }
+        duckdb_vector pairs = duckdb_list_vector_get_child(output);
+        duckdb_vector out_ids = duckdb_struct_vector_get_child(pairs, 0);
+        duckdb_vector maps = duckdb_struct_vector_get_child(pairs, 1);
+        if (duckdb_list_vector_reserve(maps, written_options + n_options) != DuckDBSuccess) {
+            duckdb_scalar_function_set_error(info, "out of memory for joint probabilities");
+            return;
+        }
+        duckdb_list_entry *map_entries = duckdb_vector_get_data(maps);
+        for (idx_t q = 0; q < lists[row].length; q++) {
+            duckdb_vector_assign_string_element_len(out_ids, written_questions + q, schema[q].id, schema[q].id_len);
+            map_entries[written_questions + q] = (duckdb_list_entry){written_options + schema[q].option_offset,
+                                                                    schema[q].n_options};
+        }
+        pairs = duckdb_list_vector_get_child(maps);
+        duckdb_vector out_keys = duckdb_struct_vector_get_child(pairs, 0);
+        double *out = duckdb_vector_get_data(duckdb_struct_vector_get_child(pairs, 1));
+        for (idx_t i = 0; i < n_options; i++) {
+            duckdb_vector_assign_string_element_len(out_keys, written_options + i, keys[i], key_len[i]);
+            out[written_options + i] = probabilities[i];
+        }
+        ((duckdb_list_entry *)duckdb_vector_get_data(output))[row] =
+            (duckdb_list_entry){written_questions, lists[row].length};
+        written_questions += lists[row].length;
+        written_options += n_options;
+        duckdb_list_vector_set_size(output, written_questions);
+        duckdb_list_vector_set_size(maps, written_options);
+    }
+}
+
+static void decide_joint(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+    row_entries questions = {0}, options[DCS_MAX_CHOICES] = {{0}};
+    if (entries_open(&questions, duckdb_list_vector_get_child(duckdb_data_chunk_get_vector(input, 2)))) {
+        decide_joint_rows(info, input, output, &questions, options);
+    } else {
+        duckdb_scalar_function_set_error(info, "out of memory for questions");
+    }
+    entries_close(&questions);
+    for (idx_t q = 0; q < DCS_MAX_CHOICES; q++) entries_close(&options[q]);
+}
+
+static char joint_tag;
+
 static duckdb_state add_decide(duckdb_scalar_function_set set, duckdb_logical_type text,
                                duckdb_logical_type options, duckdb_logical_type result, void *tag) {
     duckdb_scalar_function function = duckdb_create_scalar_function();
     duckdb_state status;
     if (!function) return DuckDBError;
     duckdb_scalar_function_set_name(function, "dcs_decide");
-    for (unsigned i = 0; i < 3; i++) duckdb_scalar_function_add_parameter(function, text);
+    for (unsigned i = 0; i < (tag == &joint_tag ? 2 : 3); i++) duckdb_scalar_function_add_parameter(function, text);
     duckdb_scalar_function_add_parameter(function, options);
     duckdb_scalar_function_set_return_type(function, result);
     duckdb_scalar_function_set_bind(function, choose_bind);
-    duckdb_scalar_function_set_function(function, decide);
+    duckdb_scalar_function_set_function(function, tag == &joint_tag ? decide_joint : decide);
     duckdb_scalar_function_set_extra_info(function, tag, NULL);
     status = duckdb_add_scalar_function_to_set(set, function);
     duckdb_destroy_scalar_function(&function);
@@ -542,9 +720,14 @@ duckdb_state dcs_register_choose(duckdb_connection connection) {
     duckdb_logical_type real = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
     duckdb_logical_type scores = text && real ? duckdb_create_map_type(text, real) : NULL;
     duckdb_logical_type described = text ? duckdb_create_map_type(text, text) : NULL;
+    duckdb_logical_type question_types[] = {text, text, text, described};
+    const char *question_fields[] = {"id", "type", "question", "options"};
+    duckdb_logical_type question = text && described ? duckdb_create_struct_type(question_types, question_fields, 4) : NULL;
+    duckdb_logical_type questions = question ? duckdb_create_list_type(question) : NULL;
+    duckdb_logical_type joint_scores = text && scores ? duckdb_create_map_type(text, scores) : NULL;
     duckdb_scalar_function_set decide_set = duckdb_create_scalar_function_set("dcs_decide");
     duckdb_state status = DuckDBError;
-    if (list && integer && stats && scores && described && decide_set &&
+    if (list && integer && stats && scores && described && questions && joint_scores && decide_set &&
         register_setting(connection, integer, "dcs_context_tokens", 4096,
                          "Context window, in tokens, of models opened by dcs_ functions; rounded up to a multiple of 256") &&
         register_setting(connection, integer, "dcs_threads", 0,
@@ -556,10 +739,14 @@ duckdb_state dcs_register_choose(duckdb_connection connection) {
         register_variant(connection, "dcs_choose_probabilities", text, list, scores, &probability_tag) ==
             DuckDBSuccess &&
         add_decide(decide_set, text, list, scores, NULL) == DuckDBSuccess &&
-        add_decide(decide_set, text, described, scores, &described_tag) == DuckDBSuccess) {
+        add_decide(decide_set, text, described, scores, &described_tag) == DuckDBSuccess &&
+        add_decide(decide_set, text, questions, joint_scores, &joint_tag) == DuckDBSuccess) {
         status = duckdb_register_scalar_function_set(connection, decide_set);
     }
     if (decide_set) duckdb_destroy_scalar_function_set(&decide_set);
+    if (joint_scores) duckdb_destroy_logical_type(&joint_scores);
+    if (questions) duckdb_destroy_logical_type(&questions);
+    if (question) duckdb_destroy_logical_type(&question);
     if (described) duckdb_destroy_logical_type(&described);
     if (scores) duckdb_destroy_logical_type(&scores);
     if (real) duckdb_destroy_logical_type(&real);

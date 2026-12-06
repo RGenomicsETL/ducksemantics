@@ -2,3 +2,11 @@ SELECT dcs_choose(getenv('DCS_DECIDE_MODEL'), 'x', ['a', 'b']);	the model is a d
 SELECT dcs_choose_probabilities(getenv('DCS_DECIDE_MODEL'), 'x', ['a', 'b']);	the model is a decision model; use dcs_decide
 SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', 'q', ['a', 'a']);	choices must be distinct
 SET dcs_context_tokens = 256; SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), repeat('word ', 400), 'q', ['a', 'b']);	does not fit the context of 256 tokens
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [dcs.dcs_boolean('', 'q')]);	question IDs must be nonempty
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [dcs.dcs_boolean('a', 'q'), dcs.dcs_boolean('a', 'q')]);	question IDs must be distinct
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [dcs.dcs_boolean('<<clef:sep>>', 'q')]);	question IDs must be nonempty and contain no Clef markers
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', 'q', ['<<clef:question>>', 'b']);	option keys must contain no Clef markers
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [dcs.dcs_score('s', 'q', ['one'])]);	score questions require at least two levels
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [dcs.dcs_score('s', 'q', ['one', NULL])]);	score options require descriptions and consecutive keys from 0
+SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), 's', [{'id': 's', 'type': 'score', 'question': 'q', 'options': MAP {'1': 'low', '0': 'high'}}]);	score options require descriptions and consecutive keys from 0
+SET dcs_context_tokens = 256; SELECT dcs_decide(getenv('DCS_DECIDE_MODEL'), repeat('word ', 400), [dcs.dcs_boolean('a', 'q')]);	does not fit the context of 256 tokens

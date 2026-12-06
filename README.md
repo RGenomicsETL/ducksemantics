@@ -142,7 +142,7 @@ ORDER BY c.resource_id, c.curie;
 
 [Clinical data](docs/clinical-data.md) covers the OMOP macros and a FHIR REST server and client written in SQL over [ducknng](https://github.com/RGenomicsETL/ducknng).
 
-### Typed decisions with probabilities
+### Chat choices with probabilities
 
 `dcs_choose(model, prompt, choices)` sends the prompt through the chat template stored in the GGUF file and constrains the reply to one of the listed strings. `dcs_choose_probabilities` returns the model’s probability for every choice.
 
@@ -220,6 +220,31 @@ ORDER BY case_id;
 
 On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on ten. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
 
+The joint form reads several typed questions in one forward pass. Choice fields use named options. Boolean fields return `false` and `true`. Score fields use ordered, described levels numbered from zero.
+
+```sql
+SELECT round(p['patient_status']['patient'], 3) AS patient,
+       round(p['patient_seizures']['true'], 3) AS seizures,
+       round(p['seizure_frequency']['2'], 3) AS daily
+FROM (SELECT dcs_decide('Clef-Flash-Q4_K_M.gguf',
+        'A child has recurrent generalized tonic-clonic seizures every day. Father had seizures in childhood.', [
+          dcs.dcs_choice('patient_status', 'Who has seizures?', MAP {
+            'patient': 'The patient has seizures.', 'family': 'Only a relative has seizures.',
+            'absent': 'Neither patient nor relatives have seizures.'}),
+          dcs.dcs_boolean('patient_seizures', 'Does the patient have seizures?'),
+          dcs.dcs_score('seizure_frequency', 'How often does the patient have seizures?',
+                        ['Never', 'Occasionally', 'Every day'])
+        ]) AS p);
+#> ┌─────────┬──────────┬────────┐
+#> │ patient │ seizures │ daily  │
+#> │ double  │  double  │ double │
+#> ├─────────┼──────────┼────────┤
+#> │   0.968 │    0.975 │  0.981 │
+#> └─────────┴──────────┴────────┘
+```
+
+Each question gets a separate probability distribution. These are model outputs over the supplied options, not clinical severity measurements. Questions share context. An extra question can change another question’s answer.
+
 ### Reuse and determinism
 
 `dcs_choose_stats` returns the decision with the work behind it. Consecutive rows share the instruction, which the model reuses from its KV cache in 64-token blocks:
@@ -243,7 +268,7 @@ ORDER BY case_id;
 #> └─────────┴───────────────┴───────────────┴───────────────┴────────────────┘
 ```
 
-A reused prefix gives bitwise the same model output as a fresh evaluation, at any thread count. This is tested on CPU for one build; see [Determinism](docs/native-kernels.md#determinism) for the scope and the timing fields.
+Cached and fresh evaluations gave bitwise-identical logits in the tested CPU build, models and thread configurations. See [Determinism](docs/native-kernels.md#determinism) for the scope and the timing fields.
 
 ### Text spans and what was known when
 

@@ -11,7 +11,9 @@
   `dcs_threads` and `dcs_gpu_layers`.
 - Add `dcs_decide()`, which asks a decision model (a GGUF with a trained
   decision head, such as Clef-Flash) for the probability of every option in
-  one forward pass.
+  one forward pass. The joint form accepts choice, boolean and ordinal-score
+  fields built with the SQL macros `dcs_choice()`, `dcs_boolean()` and
+  `dcs_score()`, and returns a probability map per field.
 - Add `dcs_choose_probabilities()`, which returns the model's probability for
   every listed choice.
 - Add `dcs_choose_stats()`, which returns the decision with prompt, reused,

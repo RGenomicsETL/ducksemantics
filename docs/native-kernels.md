@@ -167,7 +167,57 @@ decision model.
 
 The head reads the whole prompt in one batch, so the prompt must fit
 `dcs_context_tokens` and nothing is reused between rows. A NULL argument gives
-a NULL result. `options` holds 1 to 256 distinct, non-empty keys.
+a NULL result. `options` holds 1 to 256 distinct, non-empty keys. Keys must
+contain no Clef marker prefix (`<<clef:`). The C boundary hides llama.cpp's
+internal `llama-ext.h` API; runtime updates require decision-head tests.
+
+#### Joint typed questions
+
+`dcs_decide(model, state, questions)` takes a list of structs with fields
+`id VARCHAR`, `type VARCHAR`, `question VARCHAR`, and
+`options MAP(VARCHAR, VARCHAR)`. SQL macros construct those structs:
+
+| Macro | Options and result keys |
+|---|---|
+| `dcs.dcs_choice(id, question, options)` | A map from keys to descriptions; NULL descriptions mean key-only options |
+| `dcs.dcs_boolean(id, question)` | No supplied options; the result has `false` and `true` |
+| `dcs.dcs_score(id, question, levels)` | At least two non-NULL level descriptions; result keys are `0`, `1`, and so on |
+
+```sql
+SELECT dcs_decide('Clef-Flash-Q4_K_M.gguf',
+  'A child has recurrent generalized tonic-clonic seizures every day.', [
+    dcs.dcs_boolean('seizures', 'Does the patient have seizures?'),
+    dcs.dcs_score('frequency', 'How often does the patient have seizures?',
+                  ['Never', 'Occasionally', 'Every day'])
+  ]);
+```
+
+The result is a `MAP(VARCHAR, MAP(VARCHAR, DOUBLE))`: question ID to option
+probabilities. Each inner map sums to one. Both maps retain caller order.
+IDs must be distinct, nonempty, and contain no Clef marker prefix. Questions,
+IDs, types and question text must not be NULL.
+
+Top-level NULL inputs give NULL. The limit is 256 questions and 256 options
+summed over all questions. A boolean contributes two options. A score uses
+consecutive keys from zero in level order. These levels are ordinal, not a
+clinical measurement scale.
+
+The prompt lists questions sorted by ID and choice options sorted by key,
+as in Clef's reference implementation. Caller order affects output order,
+not the canonical prompt. Score levels retain their supplied order because
+that order defines what each level means. All questions share one forward
+pass. The set of questions can affect every answer. Joint inference is not
+a batch of independent calls.
+
+Boolean questions use Clef's `noul` span type. Score questions use its `score`
+span type, with the recorded temperature and per-level bias when present.
+Absent metadata means temperature 1 and zero bias, matching the reference.
+The tested Clef-Flash file has neither score calibration field. Probability
+normalization alone does not establish calibration on clinical cases.
+The [README](../README.md#decision-models) contains an executed mixed-type
+example.
+
+#### Labelled smoke test
 
 `make calibration-bench` scores the twelve labelled cases of
 `test/bench/seizure_cases.sql` with chat models (`DCS_CHOOSE_MODELS`, through

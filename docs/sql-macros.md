@@ -1,7 +1,7 @@
 # Text and temporal macros
 
-DuckClinSemantics ships SQL macros for lexical annotation and for as-of
-queries over append-only statements. `LOAD` creates them in the in-memory
+DuckClinSemantics ships SQL macros for typed decision fields, lexical
+annotation, and as-of queries over append-only statements. `LOAD` creates them in the in-memory
 `dcs` catalog, next to the [SemanticSQL macros](semantic-sql.md). Call them as
 `dcs.<name>`, or add `dcs.main` to the search path.
 
@@ -34,6 +34,19 @@ SELECT dcs_normalize('Tonic--Clonic') AS text;
 
 In R, `dcs_install_macros(conn)` runs the same statements on a DBI connection.
 Run either once for each connection.
+
+## Decision fields
+
+| Macro | Result |
+|---|---|
+| `dcs_choice(id, question, options)` | A choice field with a map from keys to descriptions |
+| `dcs_boolean(id, question)` | A yes/no field |
+| `dcs_score(id, question, levels)` | An ordinal field with a list of described levels, numbered from zero |
+
+These macros create a common struct type for the joint form of
+[`dcs_decide`](native-kernels.md#joint-typed-questions). They do not load a
+model or run inference. Like the other macros, they are available in the
+`dcs` catalog or as connection-local `TEMP` macros.
 
 ## Text
 

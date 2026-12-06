@@ -1,4 +1,5 @@
 sql/catalog.sql
+sql/decisions.sql
 sql/semsql.sql
 sql/text.sql
 sql/temporal.sql

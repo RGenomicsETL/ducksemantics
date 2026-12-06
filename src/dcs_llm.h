@@ -73,8 +73,30 @@ int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt
  * prompt_tokens, threads and prefill_seconds describe that pass, and
  * logits_digest is the FNV-1a 64 of the option scores.
  *
- * dcs_llm_choose and dcs_llm_choice_probabilities reject a decision model,
- * and this function rejects a model without a decision head. */
+ * dcs_llm_choose and dcs_llm_choice_probabilities reject a decision model;
+ * decision calls reject models without a decision head. */
+enum dcs_decision_kind { DCS_DECISION_CHOICE, DCS_DECISION_BOOLEAN, DCS_DECISION_SCORE };
+
+typedef struct {
+    const char *id;
+    size_t id_len;
+    const char *question;
+    size_t question_len;
+    enum dcs_decision_kind kind;
+    size_t option_offset;
+    size_t n_options;
+} dcs_llm_question;
+
+/* Questions and options share one forward pass. Question option slices must
+   be consecutive and cover keys completely. Boolean slices are false/true;
+   score slices have described levels numbered from zero. Probabilities use
+   the same flattened layout, with one normalized distribution per question. */
+int dcs_llm_decide_joint(dcs_llm *llm, const char *state, size_t state_len,
+                        const dcs_llm_question *questions, size_t n_questions,
+                        const char *const *keys, const size_t *key_len, const char *const *descriptions,
+                        const size_t *description_len, size_t n_options, double *probabilities,
+                        dcs_llm_stats *stats, char *error);
+
 int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char *question, size_t question_len,
                    const char *const *keys, const size_t *key_len, const char *const *descriptions,
                    const size_t *description_len, size_t n_options, double *probabilities, dcs_llm_stats *stats,

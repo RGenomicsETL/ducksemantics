@@ -66,7 +66,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_error(DBI::dbGetQuery(conn, "SELECT dcs_normalize('a')"))
     installed <- Rduckclinsemantics::dcs_install_macros(conn)
     expect_true(all(c("dcs_normalize", "dcs_annotate", "dcs_as_of",
-                      "dcs_semsql_resolve") %in% installed))
+                      "dcs_semsql_resolve", "dcs_choice", "dcs_boolean", "dcs_score") %in% installed))
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT (dcs_boolean('seizures', 'Has seizures?')).type AS kind")$kind, "boolean")
+    expect_true(DBI::dbGetQuery(conn, paste(
+      "SELECT (dcs_score('frequency', 'How often?', ['Never', 'Daily'])).options =",
+      "MAP {'0': 'Never', '1': 'Daily'} AS matches"))$matches)
+    expect_true(DBI::dbGetQuery(conn, paste(
+      "SELECT dcs_decide('missing.gguf', NULL,",
+      "[dcs_boolean('seizures', 'Has seizures?')]) IS NULL AS missing"))$missing)
     expect_equal(DBI::dbGetQuery(conn,
       "SELECT dcs_normalize('Tonic--Clonic') AS text")$text, "tonic clonic")
     expect_equal(DBI::dbGetQuery(conn, paste(
@@ -89,5 +97,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Rduckclinsemantics::dcs_install_macros(conn)
     expect_equal(DBI::dbGetQuery(conn,
       "SELECT node_id FROM dcs_annotate('a B  c', 'aliases')")$node_id, "N:1")
+    expect_equal(DBI::dbGetQuery(conn,
+      "SELECT (dcs_boolean('seizures', 'Has seizures?')).type AS kind")$kind, "boolean")
   })
 }

@@ -444,8 +444,8 @@ void choice_probabilities(dcs_llm &llm, const std::string &prompt, const std::ve
     }
 }
 
-// A decision model reads one prompt that holds the state, a question and its
-// options, and its head returns one score per option in a single pass. The
+// A decision model reads one prompt that holds the state and all questions,
+// and its head returns one score per option in a single pass. The
 // template stored in the model lays the prompt out; these markers delimit the
 // pieces so each question and option becomes one pooled span.
 const std::string decision_sep = "<<clef:sep>>";
@@ -456,15 +456,28 @@ struct decision_option {
     std::string key;
     std::string description;
     bool described;
+    size_t output;
+};
+
+struct decision_question {
+    std::string id;
+    std::string text;
+    dcs_decision_kind kind;
+    std::vector<decision_option> options;
 };
 
 std::string metadata(const llama_model *model, const std::string &key) {
-    char value[256];
-    return llama_model_meta_val_str(model, key.c_str(), value, sizeof value) < 0 ? std::string() : std::string(value);
+    const int32_t length = llama_model_meta_val_str(model, key.c_str(), nullptr, 0);
+    if (length < 0) {
+        return {};
+    }
+    std::vector<char> value((size_t)length + 1);
+    llama_model_meta_val_str(model, key.c_str(), value.data(), value.size());
+    return std::string(value.data(), (size_t)length);
 }
 
-std::string quoted(const std::string &text) {
-    return common_json::make(text).dump();
+const char *decision_type(dcs_decision_kind kind) {
+    return kind == DCS_DECISION_BOOLEAN ? "noul" : kind == DCS_DECISION_SCORE ? "score" : "choice";
 }
 
 // Caller text must not contain a marker: every marker starts with this
@@ -479,47 +492,53 @@ std::string without_markers(std::string text) {
 
 // The softmax temperature the model was calibrated with, which can depend on
 // the number of options; one when the model file records none.
-double decision_temperature(const dcs_llm &llm, size_t n_options) {
-    const std::string prefix = metadata(llm.model, "general.architecture") + ".decision.temperature.choice";
-    const char *bucket = n_options <= 2 ? ".2" : n_options <= 5 ? ".3_5" : n_options <= 10 ? ".6_10" : ".11";
+double decision_temperature(const dcs_llm &llm, dcs_decision_kind kind, size_t n_options) {
+    const std::string prefix = metadata(llm.model, "general.architecture") + ".decision.temperature." + decision_type(kind);
+    const std::string bucket = kind == DCS_DECISION_SCORE ? "." + std::to_string(n_options) :
+        kind == DCS_DECISION_BOOLEAN ? "" : n_options <= 2 ? ".2" : n_options <= 5 ? ".3_5" :
+        n_options <= 10 ? ".6_10" : ".11";
     for (const std::string &key : {prefix + bucket, prefix}) {
         const double temperature = std::strtod(metadata(llm.model, key).c_str(), nullptr);
-        if (temperature > 0) {
+        if (std::isfinite(temperature) && temperature > 0) {
             return temperature;
         }
     }
     return 1.0;
 }
 
-void decide(dcs_llm &llm, const std::string &state, const std::string &question,
-            const std::vector<decision_option> &options, double *probabilities, dcs_llm_stats *stats) {
-    // The model was trained with the options of a choice question sorted by
-    // key, so the prompt lists them that way; order[i] is the caller's index
-    // of the i-th option in the prompt.
-    std::vector<size_t> order(options.size());
-    for (size_t i = 0; i < order.size(); i++) {
-        order[i] = i;
+void decide(dcs_llm &llm, const std::string &state, std::vector<decision_question> questions,
+            double *probabilities, dcs_llm_stats *stats) {
+    // Clef reads questions sorted by ID and choice options sorted by key.
+    // Output offsets retain the caller's question and option order.
+    std::sort(questions.begin(), questions.end(),
+              [](const decision_question &a, const decision_question &b) { return a.id < b.id; });
+    size_t n_options = 0;
+    common_json fields = common_json::array();
+    for (decision_question &question : questions) {
+        if (question.kind == DCS_DECISION_CHOICE) {
+            std::sort(question.options.begin(), question.options.end(),
+                      [](const decision_option &a, const decision_option &b) { return a.key < b.key; });
+        }
+        common_json options = common_json::array();
+        for (const decision_option &option : question.options) {
+            options.push_back({{"description", option.described ? common_json_value(without_markers(option.description)) :
+                                                               common_json_value(nullptr)},
+                               {"key", option.key}});
+        }
+        fields.push_back({{"id", question.id}, {"instructions", without_markers(question.text)},
+                          {"options", std::move(options)}, {"type", decision_type(question.kind)}});
+        n_options += question.options.size();
     }
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return options[a].key < options[b].key; });
-
-    // Object keys are in sorted order, as the model saw them in training.
-    std::string input = "{\"images\":[],\"mark_option\":" + quoted(decision_mark_option) + ",\"mark_question\":" +
-                        quoted(decision_mark_question) + ",\"questions\":[{\"id\":\"decision\",\"instructions\":" +
-                        quoted(without_markers(question)) + ",\"options\":[";
-    for (size_t i = 0; i < order.size(); i++) {
-        const decision_option &option = options[order[i]];
-        input += std::string(i ? "," : "") + "{\"description\":" +
-                 (option.described ? quoted(without_markers(option.description)) : std::string("null")) +
-                 ",\"key\":" + quoted(without_markers(option.key)) + "}";
-    }
-    input += "],\"type\":\"choice\"}],\"sep\":" + quoted(decision_sep) + ",\"state\":" + quoted(without_markers(state)) + "}";
+    common_json input = {{"images", common_json::array()}, {"mark_option", decision_mark_option},
+                         {"mark_question", decision_mark_question}, {"questions", std::move(fields)},
+                         {"sep", decision_sep}, {"state", without_markers(state)}};
 
     jinja::lexer lexer;
     auto lexed = lexer.tokenize(llm.chat_template);
     jinja::program program = jinja::parse_from_tokens(lexed);
     jinja::caps_get(program);
     jinja::context context(llm.chat_template);
-    jinja::global_from_json(context, common_json::parse(input), false);
+    jinja::global_from_json(context, input, false);
     jinja::runtime runtime(context);
     const jinja::value rendered = runtime.execute(program);
     std::string prompt;
@@ -532,6 +551,7 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
     std::vector<llama_token> tokens;
     std::vector<int32_t> span_of;
     std::vector<llama_pool_span_type> span_types;
+    size_t question_index = 0;
     for (size_t at = 0;;) {
         const size_t found = prompt.find(decision_sep, at);
         const size_t end = found == std::string::npos ? prompt.size() : found;
@@ -539,7 +559,13 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
         llama_pool_span_type type = LLAMA_POOL_SPAN_TYPE_DEFAULT;
         if (piece.compare(0, decision_mark_question.size(), decision_mark_question) == 0) {
             piece.erase(0, decision_mark_question.size());
-            type = LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_CHOICE;
+            if (question_index == questions.size()) {
+                throw std::runtime_error("the decision template rendered too many questions");
+            }
+            const dcs_decision_kind kind = questions[question_index++].kind;
+            type = kind == DCS_DECISION_BOOLEAN ? LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_NOUL :
+                   kind == DCS_DECISION_SCORE ? LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_SCORE :
+                   LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_CHOICE;
         } else if (piece.compare(0, decision_mark_option.size(), decision_mark_option) == 0) {
             piece.erase(0, decision_mark_option.size());
             type = LLAMA_POOL_SPAN_TYPE_DECISION_OPTION;
@@ -564,6 +590,9 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
             break;
         }
         at = found + decision_sep.size();
+    }
+    if (question_index != questions.size() || span_types.size() != n_options + questions.size()) {
+        throw std::runtime_error("the decision template did not render every question and option");
     }
     // The head reads the whole prompt in one batch.
     const size_t window = llama_n_batch(llm.context);
@@ -597,7 +626,7 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
         throw std::runtime_error("decision model evaluation failed");
     }
 
-    // One score per option span, in the listed order; softmax over the question.
+    // One scalar per option span, in prompt order; softmax per question.
     std::vector<float> scores;
     for (size_t s = 0; s < span_types.size(); s++) {
         if (span_types[s] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION) {
@@ -609,17 +638,36 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
         }
         scores.push_back(score[0]);
     }
-    if (scores.size() != options.size()) {
-        throw std::runtime_error("the decision template did not render every option");
-    }
-    const double temperature = decision_temperature(llm, options.size());
-    const double top = *std::max_element(scores.begin(), scores.end());
-    double total = 0;
-    for (size_t i = 0; i < scores.size(); i++) {
-        total += probabilities[order[i]] = std::exp((scores[i] - top) / temperature);
-    }
-    for (size_t i = 0; i < scores.size(); i++) {
-        probabilities[i] /= total;
+    size_t offset = 0;
+    for (const decision_question &question : questions) {
+        const size_t count = question.options.size();
+        const double temperature = decision_temperature(llm, question.kind, count);
+        std::vector<double> adjusted(scores.begin() + offset, scores.begin() + offset + count);
+        if (question.kind == DCS_DECISION_SCORE) {
+            const std::string bias = metadata(llm.model, metadata(llm.model, "general.architecture") +
+                                             ".decision.score_bias." + std::to_string(count));
+            if (!bias.empty()) {
+                const char *at = bias.c_str();
+                for (size_t i = 0; i < count; i++) {
+                    char *end;
+                    const double value = std::strtod(at, &end);
+                    if (end == at || !std::isfinite(value) || (i + 1 < count ? *end != ',' : *end != '\0')) {
+                        throw std::runtime_error("invalid score bias metadata");
+                    }
+                    adjusted[i] += value;
+                    at = end + (i + 1 < count);
+                }
+            }
+        }
+        const double top = *std::max_element(adjusted.begin(), adjusted.end());
+        double total = 0;
+        for (size_t i = 0; i < count; i++) {
+            total += probabilities[question.options[i].output] = std::exp((adjusted[i] - top) / temperature);
+        }
+        for (const decision_option &option : question.options) {
+            probabilities[option.output] /= total;
+        }
+        offset += count;
     }
     if (stats) {
         uint64_t digest = 14695981039346656037ULL;
@@ -776,24 +824,64 @@ int dcs_llm_choice_probabilities(dcs_llm *llm, const char *prompt, size_t prompt
     return -1;
 }
 
-int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char *question, size_t question_len,
-                   const char *const *keys, const size_t *key_len, const char *const *descriptions,
-                   const size_t *description_len, size_t n_options, double *probabilities, dcs_llm_stats *stats,
-                   char *error) {
+int dcs_llm_decide_joint(dcs_llm *llm, const char *state, size_t state_len,
+                        const dcs_llm_question *input, size_t n_questions,
+                        const char *const *keys, const size_t *key_len, const char *const *descriptions,
+                        const size_t *description_len, size_t n_options, double *probabilities,
+                        dcs_llm_stats *stats, char *error) {
     try {
         if (!llm->decision) {
             throw std::runtime_error("the model has no decision head; use dcs_choose_probabilities");
         }
-        const std::vector<std::string> names = checked_choices(keys, key_len, n_options);
-        std::vector<decision_option> options;
-        for (size_t i = 0; i < n_options; i++) {
-            const bool described = descriptions && descriptions[i];
-            options.push_back({names[i], described ? std::string(descriptions[i], description_len[i]) : std::string(),
-                               described});
+        if (!n_questions || n_questions > 256 || !n_options || n_options > 256) {
+            throw std::runtime_error("dcs_decide requires 1 to 256 questions and 1 to 256 total options");
+        }
+        std::vector<decision_question> questions;
+        size_t offset = 0;
+        for (size_t q = 0; q < n_questions; q++) {
+            const dcs_llm_question &in = input[q];
+            const std::string id = in.id ? std::string(in.id, in.id_len) : std::string();
+            if (id.empty() || id.find("<<clef:") != std::string::npos) {
+                throw std::runtime_error("question IDs must be nonempty and contain no Clef markers");
+            }
+            for (const decision_question &other : questions) {
+                if (other.id == id) {
+                    throw std::runtime_error("question IDs must be distinct");
+                }
+            }
+            if (in.option_offset != offset || in.n_options > n_options - offset) {
+                throw std::runtime_error("invalid decision option offsets");
+            }
+            const std::vector<std::string> names = checked_choices(keys + offset, key_len + offset, in.n_options);
+            if (in.kind != DCS_DECISION_CHOICE && in.kind != DCS_DECISION_BOOLEAN && in.kind != DCS_DECISION_SCORE) {
+                throw std::runtime_error("unknown decision question type");
+            }
+            if (in.kind == DCS_DECISION_BOOLEAN && names != std::vector<std::string>{"false", "true"}) {
+                throw std::runtime_error("boolean questions require false and true options, in that order");
+            }
+            if (in.kind == DCS_DECISION_SCORE && in.n_options < 2) {
+                throw std::runtime_error("score questions require at least two levels");
+            }
+            decision_question question{id, std::string(in.question, in.question_len), in.kind, {}};
+            for (size_t i = 0; i < names.size(); i++) {
+                if (names[i].find("<<clef:") != std::string::npos) {
+                    throw std::runtime_error("option keys must contain no Clef markers");
+                }
+                const bool described = descriptions && descriptions[offset + i];
+                if (in.kind == DCS_DECISION_SCORE && (names[i] != std::to_string(i) || !described)) {
+                    throw std::runtime_error("score options require descriptions and consecutive keys from 0");
+                }
+                question.options.push_back({names[i], described ? std::string(descriptions[offset + i],
+                                               description_len[offset + i]) : std::string(), described, offset + i});
+            }
+            questions.push_back(std::move(question));
+            offset += in.n_options;
+        }
+        if (offset != n_options) {
+            throw std::runtime_error("invalid decision option count");
         }
         std::lock_guard<std::mutex> guard(llm->lock);
-        decide(*llm, std::string(state, state_len), std::string(question, question_len), options, probabilities,
-               stats);
+        decide(*llm, std::string(state, state_len), std::move(questions), probabilities, stats);
         return 0;
     } catch (const std::exception &e) {
         set_error(error, e.what());
@@ -801,4 +889,13 @@ int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char
         set_error(error, "unknown model runtime error");
     }
     return -1;
+}
+
+int dcs_llm_decide(dcs_llm *llm, const char *state, size_t state_len, const char *question, size_t question_len,
+                   const char *const *keys, const size_t *key_len, const char *const *descriptions,
+                   const size_t *description_len, size_t n_options, double *probabilities, dcs_llm_stats *stats,
+                   char *error) {
+    const dcs_llm_question input = {"decision", 8, question, question_len, DCS_DECISION_CHOICE, 0, n_options};
+    return dcs_llm_decide_joint(llm, state, state_len, &input, 1, keys, key_len, descriptions,
+                               description_len, n_options, probabilities, stats, error);
 }

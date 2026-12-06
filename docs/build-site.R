@@ -19,7 +19,7 @@ local({
     "docs/semantic-relations.md" = "Relations",
     "docs/native-kernels.md" = "Kernels",
     "docs/semantic-sql.md" = "SemanticSQL",
-    "docs/sql-macros.md" = "Text and time",
+    "docs/sql-macros.md" = "SQL macros",
     "docs/clinical-data.md" = "Clinical data",
     "docs/roadmap.md" = "Roadmap"
   )
@@ -29,14 +29,14 @@ local({
   )
   required_claims <- list(
     "README.md" = c("MONDO:0005068", "dcs_choose_probabilities", "dcs_decide", "dcs_fhir_codings",
-                    "dcs_embed"),
+                    "dcs_embed", "dcs_boolean", "dcs_score"),
     "r/Rduckclinsemantics/README.md" = c("must exactly equal its source-document span",
                                          "holdout_release_id"),
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
                                  "logits_digest", "Determinism", "Decision models"),
     "docs/semantic-sql.md" = c("dcs_semsql_resolve", "MONDO:0005068"),
-    "docs/sql-macros.md" = c("dcs_annotate", "dcs_as_of", "ASOF JOIN"),
+    "docs/sql-macros.md" = c("dcs_annotate", "dcs_as_of", "ASOF JOIN", "dcs_choice", "dcs_score"),
     "docs/clinical-data.md" = c("dcs_fhir_codings", "FHIR REST server"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )
