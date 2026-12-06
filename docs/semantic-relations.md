@@ -31,7 +31,6 @@ caller-owned source-order literature projection without writing a copy.
 |---|---|---|
 | ClinVar and publication event history | RClinVarbitration | Consume caller-owned versioned projections without copying them |
 | HPO observations | DuckClinSemantics | Validate exact text spans, context, method, and provider provenance |
-| Mondo and DisMech imports | DuckClinSemantics | Verify local artifacts and retain versioned source receipts |
 | Monarch source packs | Monarch and the caller's localization layer | Validate a selected release and expose read-only temporary projections |
 | Reviewed hypotheses and contribution artifacts | DuckClinSemantics | Keep proposals separate from source facts and enforce evidence links |
 | Candidates, judgments, metrics, and benchmark splits | VariantStoryBench | Receive validated relations; DuckClinSemantics does not evaluate rankings |
@@ -75,31 +74,6 @@ only on the complete provider, article, version, and source-order key.
 For each article, retrieval selects the highest event ordinal visible at the
 chosen snapshot, excludes a selected deletion event, and returns exact section
 spans. It never creates a second publication source store.
-
-## Mondo and DisMech source imports
-
-`dcs_source_release_catalog()` retains caller-declared receipts and
-POSIXct provider-availability epochs. A selected row contains the provider and
-release identity plus `source_id`, `source_uri`, and `sha256`. Mondo and DisMech
-imports use those receipt values by default. Callers can override them
-explicitly, and the importer verifies the local file against the resulting
-SHA-256 value.
-
-Selection delegates to the existing Monarch release-selection authority with
-availability as its time axis. Ingestion time, commit author date, and
-version-name order are not substitutes for provider availability.
-
-Source import verifies each local artifact against its declared SHA-256.
-Mondo imports retain obsolete terms, aliases, raw xrefs, explicit SKOS mappings,
-replacement/consider tags, and stanza-relative source-line locators. Imported
-non-Mondo terms are excluded from the disease projection; links to external
-identities remain visible. These release-bound relations do not overwrite the
-unversioned lexical graph.
-
-DisMech imports retain the complete YAML record and scalar fields at JSON-pointer
-locations. The record path and field locator are source keys, not invented
-upstream evidence accessions. Imports preserve source claims and snippets;
-they do not independently verify cited publications.
 
 ## Reviewed hypothesis observations
 
@@ -150,21 +124,6 @@ explicit. A revision adds a row rather than replacing its predecessor.
 Abstentions use `judgment = "abstain"`, `review_status = "abstained"`, no
 confidence, and no source spans. Source facts remain separate from model or
 human proposals.
-
-VariantStoryBench consumes these observations through
-`bench_ducksemantics_grounding()`. The adapter maps non-abstaining rows to the
-existing `judgments` and `judgment_sources` relations, retains the complete
-DuckClinSemantics receipts, and leaves abstained candidates without judgments.
-VariantStoryBench remains the evaluation authority.
-
-`dcs_contribution()` accepts only accepted or revised supporting
-observations without unresolved missing evidence or contradiction. It validates
-bounded payloads against pinned Mondo issue-template fields, DisMech LinkML
-fields and enums, or Monarch Biolink/KGX edge fields and provenance enums. A
-DisMech reference and quotation must match the same supporting source receipt.
-The returned schema receipt names the pinned upstream revision and validation
-scope. Upstream project validators, project review, and human submission remain
-required.
 
 ## Rejection behavior
 

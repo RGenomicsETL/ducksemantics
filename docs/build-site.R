@@ -28,8 +28,9 @@ local({
     "r/Rduckclinsemantics/README.Rmd" = "r/Rduckclinsemantics/README.md"
   )
   required_claims <- list(
-    "README.md" = c("readme-hypothesis-1", "dcs_embed", "dcs_choose"),
-    "r/Rduckclinsemantics/README.md" = c("walkthrough-h1", "state-abstained"),
+    "README.md" = c("MONDO:0005068", "dcs_choose_probabilities", "dcs_fhir_codings", "dcs_embed"),
+    "r/Rduckclinsemantics/README.md" = c("must exactly equal its source-document span",
+                                         "holdout_release_id"),
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
                                  "logits_digest", "Determinism"),

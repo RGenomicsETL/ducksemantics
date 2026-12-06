@@ -1,40 +1,25 @@
-# Render README.Rmd with fail-fast chunk evaluation, close its DuckDB connection
-# whether rendering succeeds or fails, then build the static site from README.md.
-local({
-  input <- "README.Rmd"
-  model <- Sys.getenv("DCS_EMBED_MODEL")
-  if (!nzchar(model) || !file.exists(model)) {
-    stop("DCS_EMBED_MODEL must name a local EmbeddingGemma GGUF file.",
-         call. = FALSE)
-  }
-  headers <- grep(
-    "^```\\{(r|sql)",
-    readLines(input, warn = FALSE, encoding = "UTF-8"),
-    value = TRUE
-  )
-  checked <- headers[!grepl("^```\\{r setup([,}])", headers)]
-  disabled <- grepl(
-    "(eval|include)\\s*=\\s*FALSE|error\\s*=\\s*TRUE",
-    checked
-  )
-  if (any(disabled)) {
-    stop("README model and relation examples must execute: ",
-         paste(checked[disabled], collapse = "; "), call. = FALSE)
-  }
-
-  env <- new.env(parent = globalenv())
-  on.exit({
-    if (exists("conn", envir = env, inherits = FALSE) && DBI::dbIsValid(env$conn)) {
-      DBI::dbDisconnect(env$conn, shutdown = TRUE)
-    }
-  }, add = TRUE)
-  rmarkdown::render(input, envir = env, quiet = TRUE)
-  rendered <- readLines("README.md", warn = FALSE, encoding = "UTF-8")
-  required <- c("readme-hypothesis-1", "dcs_embed")
-  absent <- required[!vapply(required, function(x) any(grepl(x, rendered, fixed = TRUE)), logical(1))]
-  if (length(absent) > 0L) {
-    stop("Rendered README is missing required results: ",
-         paste(absent, collapse = ", "), call. = FALSE)
-  }
-})
+#!/usr/bin/env Rscript
+# Render README.Rmd in one DuckDB CLI session, then build the static site from
+# README.md. Every chunk must execute, and a failing query stops the render.
+cli <- Sys.getenv("DUCKDB_CLI", unset = Sys.which("duckdb"))
+if (!nzchar(cli)) stop("A DuckDB CLI is required (set DUCKDB_CLI)")
+Sys.setenv(DUCKDB_CLI = normalizePath(cli, mustWork = TRUE))
+if (!dir.exists(Sys.getenv("DCS_README_INPUTS"))) {
+  stop("DCS_README_INPUTS must name the directory that holds the files listed under Tour")
+}
+headers <- grep("^```\\{(r|sql)", readLines("README.Rmd", warn = FALSE), value = TRUE)
+disabled <- grepl("eval\\s*=\\s*FALSE|error\\s*=\\s*TRUE", headers)
+if (any(disabled)) {
+  stop("README chunks must execute: ", paste(headers[disabled], collapse = "; "))
+}
+rmarkdown::render("README.Rmd", output_file = "README.md", quiet = TRUE,
+                  envir = new.env(parent = globalenv()))
+lines <- readLines("README.md", warn = FALSE)
+lines <- sub("[[:blank:]]+$", "", lines)
+lines <- sub("^``` (sql|sh|r)$", "```\\1", lines)
+failed <- grep("^#> .*Error", lines, value = TRUE)
+if (length(failed) > 0L) {
+  stop("README queries failed: ", paste(utils::head(failed, 3L), collapse = " | "))
+}
+writeLines(lines, "README.md")
 source(file.path("docs", "build-site.R"))

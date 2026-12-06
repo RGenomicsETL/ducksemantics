@@ -16,7 +16,7 @@ local({
   }
   rmarkdown::render(input, output_file = "README.md", quiet = TRUE)
   rendered <- readLines("README.md", warn = FALSE, encoding = "UTF-8")
-  required <- c("walkthrough-h1", "state-abstained")
+  required <- c("must exactly equal its source-document span", "holdout_release_id")
   absent <- required[!vapply(required, function(x) any(grepl(x, rendered, fixed = TRUE)), logical(1))]
   if (length(absent) > 0L) {
     stop("Rendered package README is missing required results: ",

@@ -56,6 +56,8 @@ TEST_EXTENSION ?= $(ARTIFACT)
 all: $(ARTIFACT)
 
 # GGML_NATIVE=OFF keeps the artifact portable: x86-64 builds assume AVX2.
+# The artifact links the generic CPU backend only. ggml enables Metal, BLAS and
+# Accelerate by default on macOS, so they are switched off by name.
 $(LLAMA_BUILD)/.built: $(LLAMA_DIR)/CMakeLists.txt Makefile
 	@mkdir -p build
 	$(CMAKE) -S $(LLAMA_DIR) -B $(LLAMA_BUILD) -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
@@ -63,7 +65,8 @@ $(LLAMA_BUILD)/.built: $(LLAMA_DIR)/CMakeLists.txt Makefile
 	  -DCMAKE_CXX_VISIBILITY_PRESET=hidden -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
 	  -DLLAMA_BUILD_COMMON=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF \
 	  -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_MTMD=OFF \
-	  -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF $(LLAMA_CMAKE_FLAGS) > $(LLAMA_BUILD).configure.log 2>&1 || \
+	  -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF \
+	  -DGGML_METAL=OFF -DGGML_BLAS=OFF -DGGML_ACCELERATE=OFF $(LLAMA_CMAKE_FLAGS) > $(LLAMA_BUILD).configure.log 2>&1 || \
 	  { tail -40 $(LLAMA_BUILD).configure.log >&2; exit 1; }
 	$(CMAKE) --build $(LLAMA_BUILD) --parallel > $(LLAMA_BUILD).build.log 2>&1 || \
 	  { tail -40 $(LLAMA_BUILD).build.log >&2; exit 1; }
@@ -273,8 +276,10 @@ r-check: r-build
 package-readme: r-install
 	cd $(R_PACKAGE) && R_LIBS=$(R_LIB) Rscript tools/render-readme.R
 
-readme: r-install package-readme
-	R_LIBS=$(R_LIB) Rscript scripts/render-readme.R
+# Evaluates every README query in one DuckDB CLI session; DCS_README_INPUTS
+# names the directory that holds the files listed under Tour.
+readme: $(ARTIFACT)
+	DUCKDB_CLI=$(DUCKDB) Rscript scripts/render-readme.R
 
 # The helper owns distribution packaging, not the self-contained R build.
 # Includes are absent in the R source bundle; `make all` needs C, C++17, cmake and sh.

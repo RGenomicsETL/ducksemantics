@@ -41,12 +41,17 @@ CREATE OR REPLACE MACRO dcs.main.dcs_annotate(t, aliases, max_tokens := 8) AS TA
     SELECT DISTINCT s.start_offset, s.end_offset, s.span, d.node_id
     FROM span s
     JOIN query_table(aliases) d ON dcs.dcs_normalize(d.alias) = dcs.dcs_normalize(s.span)
+  ),
+  -- With spans ordered by start, then longest first, a span lies inside
+  -- another exactly when an earlier span already reaches its end.
+  placed AS (
+    SELECT start_offset, end_offset,
+           max(end_offset) OVER (ORDER BY start_offset, end_offset DESC
+                                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS reach_before
+    FROM (SELECT DISTINCT start_offset, end_offset FROM hit)
   )
-  SELECT node_id, span, start_offset, end_offset
+  SELECT h.node_id, h.span, h.start_offset, h.end_offset
   FROM hit h
-  WHERE NOT EXISTS (
-    SELECT 1 FROM hit o
-    WHERE o.start_offset <= h.start_offset AND o.end_offset >= h.end_offset
-      AND (o.start_offset < h.start_offset OR o.end_offset > h.end_offset)
-  )
-  ORDER BY start_offset, end_offset, node_id;
+  JOIN placed p ON p.start_offset = h.start_offset AND p.end_offset = h.end_offset
+  WHERE p.reach_before IS NULL OR p.end_offset > p.reach_before
+  ORDER BY h.start_offset, h.end_offset, h.node_id;

@@ -46,3 +46,22 @@ SELECT CASE WHEN (SELECT count(*) FROM dcs.dcs_annotate('', 'aliases')) = 0
   AND (SELECT count(*) FROM dcs.dcs_annotate(NULL, 'aliases')) = 0
   AND (SELECT count(*) FROM dcs.dcs_annotate('no known term here', 'aliases')) = 0
   THEN true ELSE error('dcs_annotate without matches') END;
+
+-- One call per row of a table, through a lateral join.
+CREATE TABLE notes(case_id INTEGER, note VARCHAR);
+INSERT INTO notes VALUES
+  (1, 'Global developmental delay. First generalized tonic-clonic seizure at 18 months.'),
+  (2, 'No seizure.'), (3, NULL), (4, 'nothing known');
+SELECT CASE WHEN list(case_id || '|' || node_id || '|' || start_offset || '|' || end_offset
+                      ORDER BY case_id, start_offset, node_id) =
+  ['1|HP:0001263|0|26', '1|HP:0002069|34|66', '2|HP:0001250|3|10']
+  THEN true ELSE error('dcs_annotate over the rows of a table') END
+FROM notes, LATERAL (SELECT * FROM dcs.dcs_annotate(note, 'aliases')) AS a;
+
+-- Nested, overlapping and repeated spans: only spans inside a longer one go.
+CREATE TABLE nested(node_id VARCHAR, alias VARCHAR);
+INSERT INTO nested VALUES ('A', 'a b c'), ('B', 'a b'), ('C', 'b c'), ('D', 'c d'), ('E', 'c'), ('F', 'a b c');
+SELECT CASE WHEN list(node_id || '@' || start_offset || '-' || end_offset ORDER BY start_offset, node_id) =
+  ['A@0-5', 'F@0-5', 'D@4-7', 'E@10-11']
+  THEN true ELSE error('dcs_annotate keeps overlapping spans and drops nested ones') END
+FROM dcs.dcs_annotate('a b c d ; c', 'nested');

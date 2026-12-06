@@ -3,659 +3,301 @@
 
 # DuckClinSemantics
 
-DuckClinSemantics is clinical semantics inside DuckDB SQL. It is a
-DuckDB extension, `duckclinsemantics`, and an R package,
-`Rduckclinsemantics`, that put four things in one database:
+**Clinical meaning as SQL inside DuckDB.** One extension resolves free text to ontology concepts and their standard codes, asks local language models for typed decisions with probabilities, and joins both to FHIR and OMOP rows. Everything runs on local files; no service is called.
 
-- **Local models.** The extension reads GGUF files and runs tokenizers,
-  EmbeddingGemma embeddings and ColBERT scoring as SQL functions.
-- **Typed decisions.** `dcs_choose` asks a local chat model a question
-  and returns one value from a list you supply, never free text.
-- **Retrieval.** Model scores rank source passages and stay joined to
-  the source rows, spans and citations they came from.
-- **Ontology relations.** Mondo and DisMech imports keep their provider,
-  release and SHA-256 receipt; Monarch relations are release-cataloged;
-  HPO observations must match the source span they cite.
-
-A score tells you which passage to inspect first, not whether the
-passage is true. Scores, hypotheses and reviewed contribution artifacts
-are therefore separate relations that point back to exact source rows.
-
-Model weights are local files that you supply. The package does not
-bundle or download them.
+[Install](#install) · [Tour](#tour) · [Functions](docs/native-kernels.md) · [SemanticSQL](docs/semantic-sql.md) · [Clinical data](docs/clinical-data.md) · [R package](r/Rduckclinsemantics/README.md)
 
 ## Install
 
-The extension is C11 over DuckDB’s stable C extension API v1.5.6; model
-decisions run on a vendored llama.cpp. Build it from a checkout and load
-it unsigned:
+### DuckDB 2.0.0 (signed extension repository)
 
-``` sh
+Signed builds of `main` are served from the [RGenomicsETL extension repository](https://rgenomicsetl.github.io/duckdb-extensions/), which follows `main` a few hours behind:
+
+```sql
+SET allow_extension_repositories = 'allowed';
+CREATE EXTENSION REPOSITORY rgenomicsetl
+  WITH PREFIX 'https://rgenomicsetl.github.io/duckdb-extensions/dev';
+INSTALL AND LOAD duckclinsemantics FROM rgenomicsetl;
+```
+
+The repository carries Linux x86-64 and arm64 builds for DuckDB 2.0.0. Other DuckDB versions and platforms build from source.
+
+### R (`Rduckclinsemantics`)
+
+```r
+install.packages("Rduckclinsemantics",
+  repos = c("https://rgenomicsetl.r-universe.dev", "https://cloud.r-project.org"))
+conn <- Rduckclinsemantics::dcs_connect()
+```
+
+R-universe serves the source package and Linux binaries. The package bundles the extension and builds it at install time.
+
+### From source
+
+```sh
 make all
 duckdb -unsigned -c "LOAD 'build/duckclinsemantics.duckdb_extension';"
 ```
 
-The R package bundles the same extension:
-
-``` sh
-make r-bootstrap
-R CMD INSTALL r/Rduckclinsemantics
-```
+The extension is C11 over DuckDB’s stable C API `v1.5.6` and loads in DuckDB 1.5.6 and later. Language-model functions run on a vendored, pinned llama.cpp; a source build needs a C++17 compiler and cmake.
 
 ## Tour
 
-The rest of this page is one executed R session against an
-EmbeddingGemma-300M model and verbatim upstream fixtures. The render
-requires the model named by `DCS_EMBED_MODEL`; no result is precomputed.
-Section 2 is the exception: it needs a chat model, so its output is
-pasted from a DuckDB CLI run.
+Every result below is produced when this page is rendered, in one DuckDB session with the extension loaded. The session runs in a directory that holds three files you supply:
 
-``` r
-library(Rduckclinsemantics)
-conn <- dcs_connect()
+| File                                 | Source                                                                 |
+|--------------------------------------|------------------------------------------------------------------------|
+| `mondo.db`                           | Mondo as SemanticSQL: `https://semanticsql.berkeleybop.io/mondo.db.gz` |
+| `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | `unsloth/Qwen3-4B-Instruct-2507-GGUF` on Hugging Face, Apache-2.0      |
+| `embeddinggemma-300M-Q8_0.gguf`      | `ggml-org/embeddinggemma-300M-GGUF` on Hugging Face                    |
+
+### One concept behind three spellings
+
+A clinician reads “MI”, “heart attack” and “myocardial infarction” as one thing. `dcs_semsql_resolve` does the same against any [SemanticSQL](https://github.com/INCATools/semantic-sql) ontology attached to DuckDB:
+
+```sql
+INSTALL sqlite;
+LOAD sqlite;
+ATTACH 'mondo.db' AS mondo (TYPE sqlite, READ_ONLY);
+SELECT q.text, r.id, r.label, r.match_kind
+FROM (VALUES ('MI'), ('heart attack'), ('Myocardial Infarction')) AS q(text),
+     LATERAL (SELECT * FROM dcs.dcs_semsql_resolve('mondo', q.text)) AS r
+ORDER BY q.text, r.match_kind;
+#>
+#>
+#>
+#> ┌───────────────────────┬───────────────┬───────────────────────┬───────────────┐
+#> │         text          │      id       │         label         │  match_kind   │
+#> │        varchar        │    varchar    │        varchar        │    varchar    │
+#> ├───────────────────────┼───────────────┼───────────────────────┼───────────────┤
+#> │ MI                    │ MONDO:0005068 │ myocardial infarction │ exact_synonym │
+#> │ Myocardial Infarction │ MONDO:0005068 │ myocardial infarction │ exact_synonym │
+#> │ Myocardial Infarction │ MONDO:0005068 │ myocardial infarction │ label         │
+#> │ heart attack          │ MONDO:0005068 │ myocardial infarction │ exact_synonym │
+#> └───────────────────────┴───────────────┴───────────────────────┴───────────────┘
 ```
 
-``` sql
-SELECT extension_name, loaded
-FROM duckdb_extensions()
-WHERE extension_name = 'duckclinsemantics';
+The concept carries the codes that clinical systems exchange:
+
+```sql
+SELECT prefix, list(local_id ORDER BY local_id) AS codes
+FROM dcs.dcs_semsql_codes('mondo', 'MONDO:0005068')
+WHERE prefix IN ('ICD10CM', 'SCTID', 'MESH', 'UMLS')
+GROUP BY prefix
+ORDER BY prefix;
+#> ┌─────────┬────────────┐
+#> │ prefix  │   codes    │
+#> │ varchar │ varchar[]  │
+#> ├─────────┼────────────┤
+#> │ ICD10CM │ [I21]      │
+#> │ MESH    │ [D009203]  │
+#> │ SCTID   │ [22298006] │
+#> │ UMLS    │ [C0027051] │
+#> └─────────┴────────────┘
 ```
 
-<div class="knitsql-table">
+Subsumption reads the ontology’s precomputed closure:
 
-| extension_name    | loaded |
-|:------------------|:-------|
-| duckclinsemantics | TRUE   |
-
-</div>
-
-## 1. Bring your own model
-
-Set `DCS_EMBED_MODEL` to an EmbeddingGemma-300M GGUF file. The render
-stops here if the file is missing.
-
-``` r
-embed_model <- normalizePath(
-  Sys.getenv("DCS_EMBED_MODEL"),
-  mustWork = TRUE
-)
-embed_model_sha256 <- digest::digest(file = embed_model, algo = "sha256")
-basename(embed_model)
-#> [1] "embeddinggemma-300M-Q8_0.gguf"
-embed_model_sha256
-#> [1] "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63"
+```sql
+SELECT dcs.dcs_semsql_subsumes('mondo', 'MONDO:0005068', 'MONDO:0004781') AS mi_subsumes_acute_mi,
+       dcs.dcs_semsql_subsumes('mondo', 'MONDO:0004781', 'MONDO:0005068') AS acute_mi_subsumes_mi;
+#> ┌──────────────────────┬──────────────────────┐
+#> │ mi_subsumes_acute_mi │ acute_mi_subsumes_mi │
+#> │       boolean        │       boolean        │
+#> ├──────────────────────┼──────────────────────┤
+#> │ true                 │ false                │
+#> └──────────────────────┴──────────────────────┘
 ```
 
-The architecture key selects the native kernel. Width and block count
-are read from the file, not hard-coded from its filename.
+Matching is exact after case and punctuation are normalised. It does not correct spelling or rank near matches.
 
-``` sql
-SELECT key, value
-FROM dcs_gguf_metadata(?embed_model)
-WHERE key IN ('general.architecture', 'general.name',
-              'gemma-embedding.embedding_length',
-              'gemma-embedding.block_count', 'tokenizer.ggml.model')
-ORDER BY key;
+### Coded clinical data joins the same concepts
+
+FHIR gives the data its shape; the codes give it meaning. `dcs_fhir_codings` unnests every coding of a FHIR R4 bulk export and maps its code system to the prefix the ontology uses, so a Condition coded in SNOMED CT or ICD-10-CM joins Mondo directly. The rows are synthetic fixtures from this repository.
+
+```sql
+.read sql/code_systems.sql
+.read sql/fhir.sql
+CREATE TABLE fhir AS FROM dcs_fhir_resources('test/data/fhir/*.ndjson');
+SELECT c.resource_id, c.curie, x.subject AS concept, l.value AS label
+FROM dcs_fhir_codings(fhir) AS c
+JOIN mondo.statements AS x ON x.predicate = 'oio:hasDbXref' AND x.value = c.curie
+JOIN mondo.rdfs_label_statement AS l ON l.subject = x.subject
+WHERE c.resource_type = 'Condition'
+ORDER BY c.resource_id, c.curie;
+#>
+#>
+#>
+#> ┌─────────────┬────────────────┬───────────────┬─────────────────────────────┐
+#> │ resource_id │     curie      │    concept    │            label            │
+#> │   varchar   │    varchar     │    varchar    │           varchar           │
+#> ├─────────────┼────────────────┼───────────────┼─────────────────────────────┤
+#> │ cond-1      │ ICD10CM:I21.9  │ MONDO:0004781 │ acute myocardial infarction │
+#> │ cond-1      │ SCTID:22298006 │ MONDO:0005068 │ myocardial infarction       │
+#> │ cond-2      │ SCTID:44054006 │ MONDO:0005148 │ type 2 diabetes mellitus    │
+#> │ cond-3      │ SCTID:38341003 │ MONDO:0005044 │ hypertensive disorder       │
+#> └─────────────┴────────────────┴───────────────┴─────────────────────────────┘
 ```
 
-## 2. Typed decisions
+[Clinical data](docs/clinical-data.md) covers the OMOP macros and a FHIR REST server and client written in SQL over [ducknng](https://github.com/RGenomicsETL/ducknng).
 
-`dcs_choose(model, prompt, choices)` renders the prompt through the chat
-template in the GGUF file and constrains the reply with a grammar that
-accepts only the listed strings. Run in the DuckDB CLI from the
-directory that holds the Qwen3-4B-Instruct-2507 Q4_K_M file:
+### Typed decisions with probabilities
 
-``` sql
+`dcs_choose(model, prompt, choices)` sends the prompt through the chat template stored in the GGUF file and constrains the reply to one of the listed strings. `dcs_choose_probabilities` returns the model’s probability for every choice.
+
+```sql
 CREATE TABLE notes(case_id INTEGER, note VARCHAR);
 INSERT INTO notes VALUES
   (1, '4-year-old boy with global developmental delay. First generalized tonic-clonic seizure at 18 months.'),
   (2, 'Girl with short stature and cleft palate. No history of seizures; EEG normal.'),
   (3, 'Adult with progressive ataxia and peripheral neuropathy. Mother had epilepsy.'),
-  (4, 'Infant with hypotonia and feeding difficulties, referred for exome sequencing.');
+  (4, 'Infant with hypotonia and feeding difficulties, referred for exome sequencing.'),
+  (5, 'Boy with staring spells of unclear nature; EEG pending.');
+CREATE MACRO seizure_prompt(note) AS
+  'You label clinical case text for one phenotype. Phenotype: Seizure (HP:0001250). '
+  || 'Answer present if the patient has it, absent if the text excludes it in the patient, '
+  || 'family if only a relative has it, not_mentioned otherwise. Reply with the label only.'
+  || chr(10) || chr(10) || 'Case text: ' || note;
+CREATE TABLE decisions AS
 SELECT case_id,
-       dcs_choose('Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-         'You label clinical case text for one phenotype. Phenotype: Seizure (HP:0001250). '
-         || 'Answer present if the patient has it, absent if the text excludes it in the patient, '
-         || 'family if only a relative has it, not_mentioned otherwise. Reply with the label only.'
-         || chr(10) || chr(10) || 'Case text: ' || note,
-         ['present', 'absent', 'family', 'not_mentioned']) AS seizure
-FROM notes
+       dcs_choose('Qwen3-4B-Instruct-2507-Q4_K_M.gguf', seizure_prompt(note),
+                  ['present', 'absent', 'family', 'not_mentioned']) AS seizure,
+       dcs_choose_probabilities('Qwen3-4B-Instruct-2507-Q4_K_M.gguf', seizure_prompt(note),
+                  ['present', 'absent', 'family', 'not_mentioned']) AS p
+FROM notes;
+SELECT case_id, seizure,
+       round(p['present'], 6) AS present, round(p['absent'], 6) AS absent,
+       round(p['family'], 6) AS family, round(p['not_mentioned'], 6) AS not_mentioned
+FROM decisions
 ORDER BY case_id;
+#>
+#>
+#>
+#>
+#> ┌─────────┬───────────────┬──────────┬────────┬──────────┬───────────────┐
+#> │ case_id │    seizure    │ present  │ absent │  family  │ not_mentioned │
+#> │  int32  │    varchar    │  double  │ double │  double  │    double     │
+#> ├─────────┼───────────────┼──────────┼────────┼──────────┼───────────────┤
+#> │       1 │ present       │      1.0 │    0.0 │      0.0 │           0.0 │
+#> │       2 │ absent        │      0.0 │    1.0 │      0.0 │           0.0 │
+#> │       3 │ family        │    1e-06 │    0.0 │ 0.999996 │           0.0 │
+#> │       4 │ not_mentioned │      0.0 │    0.0 │      0.0 │      0.999973 │
+#> │       5 │ present       │ 0.999998 │    0.0 │    2e-06 │           0.0 │
+#> └─────────┴───────────────┴──────────┴────────┴──────────┴───────────────┘
 ```
 
-    | case_id |    seizure    |
-    |--------:|---------------|
-    | 1       | present       |
-    | 2       | absent        |
-    | 3       | family        |
-    | 4       | not_mentioned |
+The probabilities are the model’s own distribution over the listed strings. They are not calibrated confidence: case 5 is ambiguous text and the model is still certain. Measure a prompt and a model against labelled rows before trusting either; `make decision-bench` does that for a list of models.
 
-The grammar fixes the form of the answer, not its correctness. With the
-instruction reduced to `Does the patient have seizures?` the same model
-labels case 3 `not_mentioned`, so measure each prompt against labelled
-rows; `make decision-bench` does this for a list of models. Consecutive
-rows share the instruction prefix, which the model reuses from its KV
-cache with bitwise-identical output on CPU (see
-[Determinism](docs/native-kernels.md#determinism)).
+`dcs_choose_stats` returns the decision with the work behind it. Consecutive rows share the instruction, which the model reuses from its KV cache in 64-token blocks:
 
-## 3. Tokens and vectors
-
-Tokenization uses the vocabulary stored in the same GGUF file. Gemma
-control tokens are omitted during decoding, so the input text
-round-trips.
-
-``` sql
-WITH encoded AS (
-  SELECT dcs_tokenize(
-    ?embed_model, 'Marfan syndrome aortic dilation', true
-  ) AS ids
-),
-pieces AS (
-  SELECT generate_subscripts(ids, 1) AS position, unnest(ids) AS id
-  FROM encoded
-)
-SELECT position, id, vocab.value AS piece
-FROM pieces
-JOIN dcs_gguf_metadata_array(?embed_model, 'tokenizer.ggml.tokens') AS vocab
-  ON vocab.array_index = pieces.id
-ORDER BY position;
+```sql
+SELECT case_id, s.choice, s.prompt_tokens, s.reused_tokens, s.prefill_tokens
+FROM (SELECT case_id,
+             dcs_choose_stats('Qwen3-4B-Instruct-2507-Q4_K_M.gguf', seizure_prompt(note),
+                              ['present', 'absent', 'family', 'not_mentioned']) AS s
+      FROM notes ORDER BY case_id)
+ORDER BY case_id;
+#> ┌─────────┬───────────────┬───────────────┬───────────────┬────────────────┐
+#> │ case_id │    choice     │ prompt_tokens │ reused_tokens │ prefill_tokens │
+#> │  int32  │    varchar    │    uint64     │    uint64     │     uint64     │
+#> ├─────────┼───────────────┼───────────────┼───────────────┼────────────────┤
+#> │       1 │ present       │            96 │            64 │             32 │
+#> │       2 │ absent        │            91 │            64 │             27 │
+#> │       3 │ family        │            89 │            64 │             25 │
+#> │       4 │ not_mentioned │            89 │            64 │             25 │
+#> │       5 │ present       │            85 │            64 │             21 │
+#> └─────────┴───────────────┴───────────────┴───────────────┴────────────────┘
 ```
 
-<div class="knitsql-table">
+A reused prefix gives bitwise the same model output as a fresh evaluation, at any thread count. This is tested on CPU for one build; see [Determinism](docs/native-kernels.md#determinism) for the scope and the timing fields.
 
-| position |    id | piece     |
-|:---------|------:|:----------|
-| 1        |     2 | <bos>     |
-| 2        |  9585 | Mar       |
-| 3        | 23935 | fan       |
-| 4        | 22595 | ▁syndrome |
-| 5        | 80838 | ▁aortic   |
-| 6        | 58692 | ▁dilation |
-| 7        |     1 | <eos>     |
+### Text spans and what was known when
 
-</div>
+`dcs_annotate` finds the longest spans of a text that match an alias relation, with character offsets:
 
-``` sql
-SELECT dcs_detokenize(
-  ?embed_model,
-  dcs_tokenize(?embed_model, 'Marfan syndrome aortic dilation', true)
-) AS text;
+```sql
+CREATE TABLE aliases(node_id VARCHAR, alias VARCHAR);
+INSERT INTO aliases VALUES
+  ('HP:0001250', 'seizure'), ('HP:0002069', 'generalized tonic-clonic seizure'),
+  ('HP:0001263', 'global developmental delay');
+SELECT a.* FROM notes, LATERAL (SELECT * FROM dcs.dcs_annotate(note, 'aliases')) AS a
+WHERE case_id = 1
+ORDER BY a.start_offset;
+#>
+#>
+#> ┌────────────┬──────────────────────────────────┬──────────────┬────────────┐
+#> │  node_id   │               span               │ start_offset │ end_offset │
+#> │  varchar   │             varchar              │    int32     │   int32    │
+#> ├────────────┼──────────────────────────────────┼──────────────┼────────────┤
+#> │ HP:0001263 │ global developmental delay       │           20 │         46 │
+#> │ HP:0002069 │ generalized tonic-clonic seizure │           54 │         86 │
+#> └────────────┴──────────────────────────────────┴──────────────┴────────────┘
 ```
 
-`dcs_embed(path, text, task, dimensions, normalize)` runs the native
-EmbeddingGemma forward pass. Query and document task prefixes remain
-explicit.
+`dcs_as_of` returns the statements in force at a moment from an append-only relation, so a past decision can be compared with what is known now:
 
-``` r
-embed_task <- "retrieval_query"
-embed_dimensions <- 256L
+```sql
+CREATE TABLE assertion(subject VARCHAR, predicate VARCHAR, value VARCHAR, recorded_at TIMESTAMP);
+INSERT INTO assertion VALUES
+  ('var:1', 'classification', 'Uncertain significance', '2024-03-04'),
+  ('var:1', 'classification', 'Likely pathogenic',      '2025-09-01'),
+  ('var:1', 'classification', 'Pathogenic',             '2026-11-02');
+SELECT earlier.value AS known_2024_06, later.value AS known_2026_12
+FROM dcs.dcs_as_of('assertion', TIMESTAMP '2024-06-10') AS earlier,
+     dcs.dcs_as_of('assertion', TIMESTAMP '2026-12-01') AS later;
+#>
+#>
+#> ┌────────────────────────┬───────────────┐
+#> │     known_2024_06      │ known_2026_12 │
+#> │        varchar         │    varchar    │
+#> ├────────────────────────┼───────────────┤
+#> │ Uncertain significance │ Pathogenic    │
+#> └────────────────────────┴───────────────┘
 ```
 
-``` sql
-CREATE TABLE short_texts AS
-SELECT text_id, text,
-       dcs_embed(
-         ?embed_model, text, ?embed_task, ?embed_dimensions, true
-       ) AS embedding
-FROM (VALUES
-  ('marfan',    'Marfan syndrome'),
-  ('fibrillin', 'defective fibrillin-1 microfibrils'),
-  ('diabetes',  'insulin resistance in type 2 diabetes')
-) AS t(text_id, text);
+[Text and temporal macros](docs/sql-macros.md) documents both families.
+
+### Embeddings
+
+`dcs_embed` runs EmbeddingGemma from its GGUF file. Scores rank what to read first; they are similarities, not probabilities.
+
+```sql
+SELECT text, round(list_dot_product(document, query), 3) AS similarity
+FROM (SELECT text,
+             dcs_embed('embeddinggemma-300M-Q8_0.gguf', text, 'retrieval_document', 256, true) AS document,
+             dcs_embed('embeddinggemma-300M-Q8_0.gguf', 'heart attack', 'retrieval_query', 256, true) AS query
+      FROM (VALUES ('acute myocardial infarction'), ('migraine with aura'),
+                   ('type 2 diabetes mellitus')) AS t(text))
+ORDER BY similarity DESC;
+#> ┌─────────────────────────────┬────────────┐
+#> │            text             │ similarity │
+#> │           varchar           │   float    │
+#> ├─────────────────────────────┼────────────┤
+#> │ acute myocardial infarction │      0.618 │
+#> │ migraine with aura          │      0.324 │
+#> │ type 2 diabetes mellitus    │      0.314 │
+#> └─────────────────────────────┴────────────┘
 ```
 
-``` sql
-SELECT text_id,
-       typeof(embedding) AS type,
-       len(embedding) AS dimensions,
-       sqrt(list_dot_product(embedding, embedding)) AS norm,
-       list_value(
-         round(embedding[1], 4),
-         round(embedding[2], 4),
-         round(embedding[3], 4),
-         round(embedding[4], 4)
-       )::VARCHAR AS first_values
-FROM short_texts
-ORDER BY text_id;
-```
+## Scope
 
-These vectors are local model outputs. Their dot products are
-similarities, not calibrated probabilities.
-
-## 4. Load source records at a date
-
-The bundled Mondo fixture contains complete term stanzas from release
-`v2026-10-06`. The DisMech fixture is the verbatim Marfan syndrome
-record at a pinned commit. A catalog selects releases by provider
-availability time, and each importer verifies the input bytes before
-parsing them.
-
-``` r
-fixture <- function(name) {
-  system.file("extdata", name, package = "Rduckclinsemantics", mustWork = TRUE)
-}
-receipts <- read.csv(fixture("source-releases.csv"), stringsAsFactors = FALSE)
-receipts$available_at <- as.POSIXct(
-  receipts$available_at, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"
-)
-catalog <- dcs_source_release_catalog(receipts)
-
-mondo_release <- dcs_source_release_select(
-  catalog, "Mondo", as_of = as.POSIXct("2026-10-07", tz = "UTC")
-)
-mondo <- dcs_mondo_import(
-  fixture("mondo-subset.obo"), mondo_release
-)
-
-dismech_release <- dcs_source_release_select(
-  catalog, "DisMech",
-  release_id = "fac61860115b1fdb194de4f4cacef3a8f6a398af"
-)
-dismech <- dcs_dismech_import(
-  fixture("dismech-marfan.yaml"), dismech_release
-)
-
-DBI::dbWriteTable(conn, "mondo_terms", mondo$terms)
-DBI::dbWriteTable(conn, "mondo_obsolescence", mondo$obsolescence)
-DBI::dbWriteTable(conn, "dismech_fields", dismech$fields)
-```
-
-``` sql
-SELECT provider_id, release_id, receipt_id, count(*) AS rows
-FROM (
-  SELECT provider_id, release_id, receipt_id FROM mondo_terms
-  UNION ALL
-  SELECT provider_id, release_id, receipt_id FROM dismech_fields
-)
-GROUP BY ALL
-ORDER BY provider_id;
-```
-
-<div class="knitsql-table">
-
-| provider_id | release_id                               | receipt_id               | rows |
-|:------------|:-----------------------------------------|:-------------------------|-----:|
-| DisMech     | fac61860115b1fdb194de4f4cacef3a8f6a398af | dismech-fac61860-marfan  | 1412 |
-| Mondo       | v2026-10-06                              | mondo-v2026-10-06-subset |    3 |
-
-</div>
-
-The Mondo relation keeps obsolescence explicit instead of silently
-replacing an identifier.
-
-``` sql
-SELECT t.node_id, t.label, t.is_obsolete, o.value AS replaced_by
-FROM mondo_terms t
-LEFT JOIN mondo_obsolescence o
-  ON o.node_id = t.node_id AND o.tag = 'replaced_by'
-ORDER BY t.node_id;
-```
-
-<div class="knitsql-table">
-
-| node_id       | label                       | is_obsolete | replaced_by   |
-|:--------------|:----------------------------|:------------|:--------------|
-| MONDO:0000002 | obsolete 46,XX sex reversal | TRUE        | MONDO:0009299 |
-| MONDO:0007947 | Marfan syndrome             | FALSE       | NA            |
-| MONDO:0009299 | 46 XX gonadal dysgenesis    | FALSE       | NA            |
-
-</div>
-
-A wrong digest is rejected before the parser can emit rows.
-
-``` r
-tamper_error <- tryCatch(
-  dcs_mondo_import(
-    fixture("mondo-subset.obo"), mondo_release,
-    sha256 = paste(rep("0", 64L), collapse = "")
-  ),
-  error = identity
-)
-conditionMessage(tamper_error)
-#> [1] "Source artifact SHA-256 does not match its receipt."
-```
-
-## 5. Ask a question
-
-The DisMech record contains six pathophysiology descriptions. Document
-vectors use `retrieval_document`; the question uses `retrieval_query`.
-The vector and score relations retain the source row keys and model
-digest.
-
-``` sql
-CREATE TABLE mechanisms AS
-SELECT regexp_extract(d.field_path, '^(/pathophysiology/[0-9]+)/', 1) AS field_prefix,
-       n.value AS mechanism,
-       d.value AS description,
-       d.provider_id, d.release_id, d.source_id, d.receipt_id, d.source_row_id
-FROM dismech_fields d
-JOIN dismech_fields n
-  ON n.provider_id = d.provider_id AND n.release_id = d.release_id
- AND n.source_id = d.source_id
- AND n.field_path = regexp_replace(d.field_path, '/description$', '/name')
-WHERE regexp_matches(d.field_path, '^/pathophysiology/[0-9]+/description$');
-```
-
-``` sql
-CREATE TABLE mechanism_vectors AS
-SELECT provider_id, release_id, source_id, source_row_id,
-       ?embed_model_sha256 AS model_sha256,
-       'retrieval_document' AS task,
-       ?embed_dimensions AS dimensions,
-       true AS normalized,
-       dcs_embed(
-         ?embed_model, description, 'retrieval_document',
-         ?embed_dimensions, true
-       ) AS embedding
-FROM mechanisms;
-```
-
-``` r
-question <- "Why does the aortic wall weaken and dilate?"
-```
-
-``` sql
-CREATE TABLE mechanism_scores AS
-WITH query AS (
-  SELECT dcs_embed(
-    ?embed_model, ?question, ?embed_task, ?embed_dimensions, true
-  ) AS vector
-)
-SELECT ?question AS question, ?embed_task AS query_task,
-       v.provider_id, v.release_id, v.source_id, v.source_row_id,
-       v.model_sha256, v.dimensions, v.normalized,
-       list_dot_product(query.vector, v.embedding) AS cosine
-FROM mechanism_vectors v, query;
-```
-
-``` sql
-SELECT m.mechanism, round(s.cosine, 4) AS cosine
-FROM mechanism_scores s
-JOIN mechanisms m USING (provider_id, release_id, source_id, source_row_id)
-ORDER BY s.cosine DESC;
-```
-
-<div class="knitsql-table">
-
-| mechanism                       | cosine |
-|:--------------------------------|-------:|
-| Extracellular Matrix Remodeling | 0.7187 |
-| Vascular Inflammation           | 0.4436 |
-| Impaired Mechanotransduction    | 0.4220 |
-| Mitochondrial Dysfunction       | 0.4121 |
-| Dysregulated TGF-beta Signaling | 0.3600 |
-| FBN1 Gene Mutation              | 0.2979 |
-
-</div>
-
-## 6. A score is not evidence
-
-Citation fields are joined from the source record after ranking.
-Retrieval cannot add a citation that the source does not contain.
-
-``` sql
-CREATE TABLE mechanism_evidence AS
-SELECT m.provider_id, m.release_id, m.source_id, m.source_row_id,
-       m.mechanism, m.field_prefix, e.field_path, e.value AS reference
-FROM mechanisms m
-JOIN dismech_fields e
-  ON e.provider_id = m.provider_id AND e.release_id = m.release_id
- AND e.source_id = m.source_id
- AND regexp_matches(
-   e.field_path,
-   '^' || m.field_prefix || '/evidence/[0-9]+/reference$'
- );
-```
-
-``` sql
-SELECT m.mechanism, round(s.cosine, 4) AS cosine,
-       count(e.reference) AS cited_references
-FROM mechanism_scores s
-JOIN mechanisms m USING (provider_id, release_id, source_id, source_row_id)
-LEFT JOIN mechanism_evidence e
-  USING (provider_id, release_id, source_id, source_row_id)
-GROUP BY m.mechanism, s.cosine
-ORDER BY s.cosine DESC;
-```
-
-The highest-ranked passage, Extracellular Matrix Remodeling, has no
-cited reference in this source record. The score is useful for
-navigation and invalid as a substitute for evidence.
-
-The best-ranked mechanism that does carry citations retains the source
-paths and reference identifiers:
-
-``` sql
-WITH best AS (
-  SELECT m.provider_id, m.release_id, m.source_id, m.source_row_id
-  FROM mechanism_scores s
-  JOIN mechanisms m USING (provider_id, release_id, source_id, source_row_id)
-  WHERE EXISTS (
-    SELECT 1
-    FROM mechanism_evidence e
-    WHERE e.provider_id = m.provider_id
-      AND e.release_id = m.release_id
-      AND e.source_id = m.source_id
-      AND e.source_row_id = m.source_row_id
-  )
-  ORDER BY s.cosine DESC
-  LIMIT 1
-)
-SELECT e.mechanism, e.reference, support.value AS supports, e.field_path
-FROM mechanism_evidence e
-JOIN best USING (provider_id, release_id, source_id, source_row_id)
-LEFT JOIN dismech_fields support
-  ON support.provider_id = e.provider_id
- AND support.release_id = e.release_id
- AND support.source_id = e.source_id
- AND support.field_path = regexp_replace(e.field_path, '/reference$', '/supports')
-ORDER BY e.field_path;
-```
-
-<div class="knitsql-table">
-
-| mechanism          | reference     | supports | field_path                              |
-|:-------------------|:--------------|:---------|:----------------------------------------|
-| FBN1 Gene Mutation | PMID:8180508  | SUPPORT  | /pathophysiology/0/evidence/0/reference |
-| FBN1 Gene Mutation | PMID:39096853 | SUPPORT  | /pathophysiology/0/evidence/1/reference |
-| FBN1 Gene Mutation | PMID:17657824 | SUPPORT  | /pathophysiology/0/evidence/2/reference |
-| FBN1 Gene Mutation | PMID:12938084 | SUPPORT  | /pathophysiology/0/evidence/3/reference |
-| FBN1 Gene Mutation | PMID:24555249 | SUPPORT  | /pathophysiology/0/evidence/4/reference |
-| FBN1 Gene Mutation | PMID:36004597 | SUPPORT  | /pathophysiology/0/evidence/5/reference |
-| FBN1 Gene Mutation | PMID:25729264 | SUPPORT  | /pathophysiology/0/evidence/6/reference |
-| FBN1 Gene Mutation | PMID:42350581 | SUPPORT  | /pathophysiology/0/evidence/7/reference |
-
-</div>
-
-The DisMech disease identifier also joins to a separately versioned
-Mondo row. Both receipts remain visible.
-
-``` sql
-SELECT d.value AS disease_id,
-       t.label AS mondo_label,
-       d.release_id AS dismech_release,
-       t.release_id AS mondo_release,
-       d.receipt_id AS dismech_receipt,
-       t.receipt_id AS mondo_receipt
-FROM dismech_fields d
-JOIN mondo_terms t ON t.node_id = d.value
-WHERE d.field_path = '/disease_term/term/id';
-```
-
-<div class="knitsql-table">
-
-| disease_id    | mondo_label     | dismech_release                          | mondo_release | dismech_receipt         | mondo_receipt            |
-|:--------------|:----------------|:-----------------------------------------|:--------------|:------------------------|:-------------------------|
-| MONDO:0007947 | Marfan syndrome | fac61860115b1fdb194de4f4cacef3a8f6a398af | v2026-10-06   | dismech-fac61860-marfan | mondo-v2026-10-06-subset |
-
-</div>
-
-## 7. Record a reviewed hypothesis
-
-A hypothesis is an observation, not a source fact. This example records
-a human-authored causal claim, its review state, and one exact source
-subspan. The claim paraphrases the source. Inheritance is left
-unspecified because the cited text does not establish it.
-
-``` r
-hypotheses <- dcs_hypothesis(
-  hypothesis_id = "readme-hypothesis-1",
-  run_id = "readme-run-1",
-  case_id = "readme-case-1",
-  target_type = "gene",
-  candidate_id = "HGNC:3603",
-  proposal_type = "candidate",
-  claim_text = "Defects in FBN1 can cause Marfan syndrome.",
-  mechanism_text = "FBN1 defects cause Marfan syndrome",
-  proposer_type = "human",
-  proposer_id = "readme-author",
-  proposer_version = "1",
-  confidence = 0.9,
-  judgment = "supports",
-  review_status = "accepted",
-  reviewer_id = "readme-reviewer",
-  reviewed_at = as.POSIXct("2026-10-15", tz = "UTC"),
-  review_note = "The quoted source text supports the causal claim.",
-  recorded_at = as.POSIXct("2026-10-14", tz = "UTC")
-)
-
-hypothesis_sources <- dcs_hypothesis_source(
-  hypothesis_id = "readme-hypothesis-1",
-  source_fields = dismech$fields,
-  source_relation = "dismech_fields",
-  field_path = "/pathophysiology/0/evidence/0/snippet",
-  text = paste(
-    "The gene encoding for fibrillin, the FBN1 gene on chromosome 15,",
-    "has been identified as the defective gene causing the Marfan syndrome."
-  ),
-  citation = "PMID:8180508"
-)
-
-hypothesis_bundle <- dcs_hypotheses(
-  hypotheses,
-  hypothesis_sources,
-  dismech$fields
-)
-hypothesis_bundle$hypotheses[c(
-  "hypothesis_id", "candidate_id", "claim_text", "judgment", "review_status"
-)]
-#>         hypothesis_id candidate_id                                 claim_text
-#> 1 readme-hypothesis-1    HGNC:3603 Defects in FBN1 can cause Marfan syndrome.
-#>   judgment review_status
-#> 1 supports      accepted
-hypothesis_bundle$sources[c(
-  "source_field", "start_offset", "end_offset", "source_span", "citation"
-)]
-#>                            source_field start_offset end_offset
-#> 1 /pathophysiology/0/evidence/0/snippet            0        135
-#>                                                                                                                               source_span
-#> 1 The gene encoding for fibrillin, the FBN1 gene on chromosome 15, has been identified as the defective gene causing the Marfan syndrome.
-#>       citation
-#> 1 PMID:8180508
-```
-
-The validator resolves the provider, release, source, record and field
-keys, then checks the zero-based half-open span against the versioned
-field text. Abstentions remain valid observations but carry neither
-confidence nor source spans.
-
-## 8. Build a reviewable contribution
-
-Accepted or revised observations can become contribution artifacts. This
-DisMech payload uses fields and enums from a pinned LinkML schema
-revision. The package validates the supported subset and returns the
-schema receipt; the upstream DisMech validator and a human submission
-are still required.
-
-``` r
-dismech_payload <- list(
-  name = "Marfan Syndrome",
-  disease_term = list(id = "MONDO:0007947", label = "Marfan syndrome"),
-  pathophysiology = list(list(
-    name = "FBN1 Gene Mutation",
-    biological_scale = "MOLECULAR",
-    description = hypotheses$claim_text,
-    evidence = list(list(
-      reference = hypothesis_sources$citation,
-      supports = "SUPPORT",
-      evidence_source = "HUMAN_CLINICAL",
-      quote_role = "BACKGROUND",
-      snippet = hypothesis_sources$source_span,
-      explanation = "The quoted source identifies FBN1 as causal in Marfan syndrome."
-    ))
-  ))
-)
-
-contribution <- dcs_contribution(
-  hypotheses,
-  hypothesis_sources,
-  dismech$fields,
-  hypothesis_id = "readme-hypothesis-1",
-  target = "dismech",
-  payload = dismech_payload
-)
-contribution$schema
-#>    target                                    schema_uri
-#> 1 dismech https://github.com/monarch-initiative/dismech
-#>                            schema_revision                     schema_path
-#> 1 3e6cb8631b383355d9b590e5930a38f1813f9094 src/dismech/schema/dismech.yaml
-#>                                                                                                   validation_scope
-#> 1 Pinned disease, pathophysiology, and evidence fields/enums; run the upstream LinkML validator before submission.
-```
-
-The artifact is suitable for review. It is not inserted into the
-imported DisMech relation and is not published automatically.
-
-``` r
-DBI::dbDisconnect(conn, shutdown = TRUE)
-```
+- Nothing here is clinically validated. Model answers and probabilities need evaluation against labelled data for each use.
+- Language-model functions are verified on Linux x86-64 CPU. GPU offload, macOS and WebAssembly are untested.
+- SNOMED CT content is licensed and is not distributed; Mondo carries SNOMED CT identifiers as cross-references only.
 
 ## Reference
 
-- [Native kernels](docs/native-kernels.md) documents SQL signatures,
-  supported architectures, typed decisions, determinism, numerical
-  tolerances and oracle commands.
-- [Semantic relations](docs/semantic-relations.md) documents HPO,
-  Monarch, literature, source-release, hypothesis and contribution
-  contracts.
-- [SemanticSQL ontologies](docs/semantic-sql.md) documents the
-  `dcs_semsql_*` macros: concept resolution, codes and closure over an
-  attached SemanticSQL database.
-- [Text and temporal macros](docs/sql-macros.md) documents lexical
-  annotation and as-of queries over append-only statements.
-- [Clinical data](docs/clinical-data.md) documents the FHIR and OMOP SQL
-  bindings and a FHIR REST server and client in SQL over ducknng.
-- [R package walkthrough](r/Rduckclinsemantics/README.md) exercises
-  acceptance, rejection and release-cutoff behavior without model
-  weights.
-- [VariantStoryBench](https://github.com/RGenomicsETL/VariantStoryBench)
-  owns candidate evaluation, grounding metrics and abstention
-  accounting. Its `bench_ducksemantics_grounding()` adapter consumes the
-  hypothesis relation.
-
-DuckClinSemantics runs the GGUF architectures listed in the native
-kernel reference and any chat model llama.cpp loads for `dcs_choose`.
-Model scores are not calibrated confidence, and ontology and
-knowledge-base contributions are not published without human action.
-Nothing here is clinically validated.
+- [Native kernels](docs/native-kernels.md): SQL signatures, typed decisions, probabilities, speed measurements, determinism, tokenizers and embedding kernels.
+- [SemanticSQL ontologies](docs/semantic-sql.md): the `dcs_semsql_*` macros.
+- [Text and temporal macros](docs/sql-macros.md): annotation, as-of queries, and installing the macros as `TEMP` macros.
+- [Clinical data](docs/clinical-data.md): FHIR and OMOP bindings, FHIR REST server and client.
+- [Semantic relations](docs/semantic-relations.md) and the [R package walkthrough](r/Rduckclinsemantics/README.md): HPO observations, Monarch releases and literature retrieval in R.
 
 ## Reproduce
 
-Rendering requires `knitr`, `rmarkdown`, Pandoc and a local
-EmbeddingGemma GGUF. The native and package checks use offline fixtures
-and do not need model weights.
-
-``` sh
+```sh
 make test
-make sanitize
-make r-check
-make r-sync-check
-
-DCS_EMBED_MODEL=/path/to/embeddinggemma-300M-Q8_0.gguf make readme
+DCS_README_INPUTS=/path/to/inputs make readme
 ```
 
-`make readme` executes every chunk, writes `README.md`, and builds the
-static site from that rendered Markdown. CI downloads a revision-pinned,
-SHA-256-verified reference model; the package does not distribute it.
-Mondo fixture content is CC BY 4.0; DisMech fixture content retains its
-BSD 3-Clause notice. See `r/Rduckclinsemantics/inst/LICENSE.note`.
+`make test` needs no model and no network. `make readme` renders this page with [duckknit](https://github.com/rundel/duckknit) and fails if any query fails.
