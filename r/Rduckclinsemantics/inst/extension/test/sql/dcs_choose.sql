@@ -17,7 +17,7 @@ SELECT CASE WHEN dcs_choose_stats(NULL, 'x', ['a', 'b']) IS NULL
   THEN true ELSE error('dcs_choose_stats NULL propagation') END;
 SELECT CASE WHEN typeof(dcs_choose_stats(NULL, NULL, NULL)) =
   'STRUCT(choice VARCHAR, prompt_tokens UBIGINT, reused_tokens UBIGINT, prefill_tokens UBIGINT, '
-  || 'generated_tokens UBIGINT, decode_tokens UBIGINT, threads UBIGINT, model_load_seconds DOUBLE, '
+  || 'generated_tokens UBIGINT, decode_tokens UBIGINT, threads UBIGINT, logits_digest UBIGINT, model_load_seconds DOUBLE, '
   || 'prefill_seconds DOUBLE, decode_seconds DOUBLE, total_seconds DOUBLE, '
   || 'prefill_tokens_per_second DOUBLE, decode_tokens_per_second DOUBLE)'
   THEN true ELSE error('dcs_choose_stats return type') END;

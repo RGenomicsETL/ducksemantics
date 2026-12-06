@@ -21,12 +21,12 @@ DUCKDB_EXTENSION_EXTERN
 
 enum stats_field {
     STATS_CHOICE, STATS_PROMPT_TOKENS, STATS_REUSED_TOKENS, STATS_PREFILL_TOKENS, STATS_GENERATED_TOKENS,
-    STATS_DECODE_TOKENS, STATS_THREADS, STATS_MODEL_LOAD_SECONDS, STATS_PREFILL_SECONDS, STATS_DECODE_SECONDS,
+    STATS_DECODE_TOKENS, STATS_THREADS, STATS_LOGITS_DIGEST, STATS_MODEL_LOAD_SECONDS, STATS_PREFILL_SECONDS, STATS_DECODE_SECONDS,
     STATS_TOTAL_SECONDS, STATS_PREFILL_TPS, STATS_DECODE_TPS, STATS_FIELD_COUNT
 };
 static const char *stats_names[STATS_FIELD_COUNT] = {
     "choice", "prompt_tokens", "reused_tokens", "prefill_tokens", "generated_tokens",
-    "decode_tokens", "threads", "model_load_seconds", "prefill_seconds", "decode_seconds",
+    "decode_tokens", "threads", "logits_digest", "model_load_seconds", "prefill_seconds", "decode_seconds",
     "total_seconds", "prefill_tokens_per_second", "decode_tokens_per_second"};
 
 static char stats_tag;
@@ -249,6 +249,7 @@ static void choose(duckdb_function_info info, duckdb_data_chunk input, duckdb_ve
         set_count(fields[STATS_GENERATED_TOKENS], row, stats.generated_tokens);
         set_count(fields[STATS_DECODE_TOKENS], row, stats.decode_tokens);
         set_count(fields[STATS_THREADS], row, stats.threads);
+        set_count(fields[STATS_LOGITS_DIGEST], row, stats.logits_digest);
         set_seconds(fields[STATS_MODEL_LOAD_SECONDS], row, load_seconds);
         set_seconds(fields[STATS_PREFILL_SECONDS], row, stats.prefill_seconds);
         set_seconds(fields[STATS_DECODE_SECONDS], row, stats.decode_seconds);

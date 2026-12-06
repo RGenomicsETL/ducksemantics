@@ -35,6 +35,12 @@ struct dcs_llm {
 
 namespace {
 
+// Prompt tokens are evaluated in blocks that start at multiples of this size,
+// and KV reuse stops at a block boundary. Every token then sees the same
+// micro-batch layout whether its prefix came from the cache or not, so a
+// reused prompt gives bitwise the same logits as a fresh one.
+constexpr size_t block_tokens = 64;
+
 double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
@@ -89,12 +95,11 @@ std::vector<llama_token> tokenize(const dcs_llm &llm, const std::string &text) {
     return tokens;
 }
 
-// Evaluates tokens[from, to) of sequence 0 at their own positions; the last
-// one produces logits.
+// Evaluates tokens[from, to) of sequence 0 at their own positions, in chunks
+// that end at multiples of block_tokens; the last token produces logits.
 void evaluate(dcs_llm &llm, const std::vector<llama_token> &tokens, size_t from, size_t to) {
-    const size_t step = llama_n_batch(llm.context);
-    for (size_t start = from; start < to; start += step) {
-        const size_t end = std::min(to, start + step);
+    for (size_t start = from, end; start < to; start = end) {
+        end = std::min(to, (start / block_tokens + 1) * block_tokens);
         llama_batch_ext_clear(llm.batch);
         for (size_t i = start; i < end; i++) {
             llama_pos position = (llama_pos)i;
@@ -108,6 +113,19 @@ void evaluate(dcs_llm &llm, const std::vector<llama_token> &tokens, size_t from,
             throw std::runtime_error("model evaluation failed");
         }
     }
+}
+
+// FNV-1a 64 over the bytes of the logits that start the reply: equal digests
+// mean the decision saw bitwise-identical model output.
+uint64_t logits_digest(const dcs_llm &llm) {
+    const float *logits = llama_get_logits_ith(llm.context, -1);
+    const size_t bytes = sizeof(float) * (size_t)llama_vocab_n_tokens(llm.vocab);
+    const unsigned char *p = reinterpret_cast<const unsigned char *>(logits);
+    uint64_t hash = 14695981039346656037ULL;
+    for (size_t i = 0; logits && i < bytes; i++) {
+        hash = (hash ^ p[i]) * 1099511628211ULL;
+    }
+    return hash;
 }
 
 // GBNF grammar accepting exactly one of the choices.
@@ -167,6 +185,7 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
     }
     // The last prompt token is always evaluated: its logits start the reply.
     shared = std::min(shared, n - 1);
+    shared -= shared % block_tokens;
     if (shared < llm.cached.size() && !llama_memory_seq_rm(memory, 0, (llama_pos)shared, -1)) {
         llama_memory_clear(memory, true);
         shared = 0;
@@ -175,6 +194,7 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
     auto clock = std::chrono::steady_clock::now();
     evaluate(llm, tokens, shared, n);
     const double prefill_seconds = seconds_since(clock);
+    const uint64_t digest = logits_digest(llm);
     llm.cached = tokens;
 
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -226,6 +246,7 @@ int choose(dcs_llm &llm, const std::string &prompt, const std::vector<std::strin
         stats->generated_tokens = sampled;
         stats->decode_tokens = generated.size() - n;
         stats->threads = llm.threads;
+        stats->logits_digest = digest;
         stats->prefill_seconds = prefill_seconds;
         stats->decode_seconds = seconds_since(clock);
     }
@@ -276,7 +297,8 @@ dcs_llm *dcs_llm_open(const char *path, const dcs_llm_options *options, char *er
         const int32_t threads = options->threads > 0 ? options->threads : (int32_t)std::max(1u, hardware / 2);
         llama_context_params context_params = llama_context_default_params();
         context_params.n_ctx = (uint32_t)options->context_tokens;
-        context_params.n_batch = (uint32_t)std::min(options->context_tokens, 2048);
+        context_params.n_batch = (uint32_t)block_tokens;
+        context_params.n_ubatch = (uint32_t)block_tokens;
         context_params.n_seq_max = 1;
         context_params.n_threads = threads;
         context_params.n_threads_batch = threads;

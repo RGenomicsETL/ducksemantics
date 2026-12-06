@@ -13,7 +13,11 @@ SELECT CASE WHEN dcs_choose(getvariable('model'), 'Is water wet? Answer yes or n
   THEN true ELSE error('dcs_choose is repeatable and keeps NULL') END;
 CREATE TABLE runs AS
 SELECT i, dcs_choose_stats(getvariable('model'),
-  'Classify the item as alpha, beta or gamma. Reply with the label only. Item ' || i, ['alpha', 'beta', 'gamma']) AS s
+  -- KV reuse covers whole 64-token blocks, so the shared instruction is longer.
+  'You sort numbered items into three groups named alpha, beta and gamma. Alpha holds items whose '
+  || 'number is a multiple of three. Beta holds items whose number leaves one when divided by three. '
+  || 'Gamma holds every other item. Read the item number, decide its group, and reply with the group '
+  || 'name only, in lower case, with no other words. Item ' || i, ['alpha', 'beta', 'gamma']) AS s
 FROM range(3) t(i) ORDER BY i;
 SELECT CASE WHEN bool_and(s.choice IN ('alpha', 'beta', 'gamma')
   AND s.prompt_tokens = s.reused_tokens + s.prefill_tokens AND s.prefill_tokens >= 1
