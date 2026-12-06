@@ -210,15 +210,15 @@ ORDER BY case_id;
 #> │ case_id │ present │ absent │ family │ not_mentioned │
 #> │  int32  │ double  │ double │ double │    double     │
 #> ├─────────┼─────────┼────────┼────────┼───────────────┤
-#> │       1 │   0.932 │  0.023 │  0.026 │         0.018 │
-#> │       2 │   0.011 │  0.961 │  0.009 │         0.018 │
-#> │       3 │   0.022 │  0.265 │  0.538 │         0.175 │
-#> │       4 │   0.008 │  0.084 │  0.007 │           0.9 │
-#> │       5 │   0.428 │   0.13 │  0.015 │         0.428 │
+#> │       1 │   0.959 │  0.013 │  0.017 │         0.011 │
+#> │       2 │   0.019 │  0.933 │  0.017 │         0.031 │
+#> │       3 │   0.016 │  0.191 │  0.532 │         0.261 │
+#> │       4 │   0.007 │  0.052 │  0.006 │         0.936 │
+#> │       5 │   0.421 │  0.105 │  0.013 │         0.461 │
 #> └─────────┴─────────┴────────┴────────┴───────────────┘
 ```
 
-On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on eleven. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
+On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on ten. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
 
 ### Reuse and determinism
 

@@ -203,7 +203,7 @@ FROM (SELECT case_id,
 ORDER BY case_id;
 ```
 
-On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on eleven. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
+On the ambiguous case 5 the decision model splits its probability where the chat model above was certain. Neither is a validated confidence: on twelve labelled cases the chat model was right on all twelve and this decision model on ten. [Decision models](docs/native-kernels.md#decision-models) has that comparison and `make calibration-bench` reproduces it.
 
 ### Reuse and determinism
 

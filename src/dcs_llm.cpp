@@ -467,12 +467,12 @@ std::string quoted(const std::string &text) {
     return common_json::make(text).dump();
 }
 
-// Caller text must not contain a marker.
+// Caller text must not contain a marker: every marker starts with this
+// prefix, which is broken up.
 std::string without_markers(std::string text) {
-    for (const std::string *marker : {&decision_sep, &decision_mark_question, &decision_mark_option}) {
-        for (size_t at = text.find(*marker); at != std::string::npos; at = text.find(*marker, at)) {
-            text.replace(at, marker->size(), " ");
-        }
+    const std::string prefix = "<<clef:";
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at)) {
+        text.replace(at, prefix.size(), "<<clef ");
     }
     return text;
 }
@@ -493,14 +493,24 @@ double decision_temperature(const dcs_llm &llm, size_t n_options) {
 
 void decide(dcs_llm &llm, const std::string &state, const std::string &question,
             const std::vector<decision_option> &options, double *probabilities, dcs_llm_stats *stats) {
+    // The model was trained with the options of a choice question sorted by
+    // key, so the prompt lists them that way; order[i] is the caller's index
+    // of the i-th option in the prompt.
+    std::vector<size_t> order(options.size());
+    for (size_t i = 0; i < order.size(); i++) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return options[a].key < options[b].key; });
+
     // Object keys are in sorted order, as the model saw them in training.
     std::string input = "{\"images\":[],\"mark_option\":" + quoted(decision_mark_option) + ",\"mark_question\":" +
                         quoted(decision_mark_question) + ",\"questions\":[{\"id\":\"decision\",\"instructions\":" +
                         quoted(without_markers(question)) + ",\"options\":[";
-    for (size_t i = 0; i < options.size(); i++) {
+    for (size_t i = 0; i < order.size(); i++) {
+        const decision_option &option = options[order[i]];
         input += std::string(i ? "," : "") + "{\"description\":" +
-                 (options[i].described ? quoted(without_markers(options[i].description)) : std::string("null")) +
-                 ",\"key\":" + quoted(without_markers(options[i].key)) + "}";
+                 (option.described ? quoted(without_markers(option.description)) : std::string("null")) +
+                 ",\"key\":" + quoted(without_markers(option.key)) + "}";
     }
     input += "],\"type\":\"choice\"}],\"sep\":" + quoted(decision_sep) + ",\"state\":" + quoted(without_markers(state)) + "}";
 
@@ -606,7 +616,7 @@ void decide(dcs_llm &llm, const std::string &state, const std::string &question,
     const double top = *std::max_element(scores.begin(), scores.end());
     double total = 0;
     for (size_t i = 0; i < scores.size(); i++) {
-        total += probabilities[i] = std::exp((scores[i] - top) / temperature);
+        total += probabilities[order[i]] = std::exp((scores[i] - top) / temperature);
     }
     for (size_t i = 0; i < scores.size(); i++) {
         probabilities[i] /= total;

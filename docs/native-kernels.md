@@ -138,7 +138,10 @@ options)` returns the softmax of those scores as a `MAP(VARCHAR, DOUBLE)` with
 one entry per option, in the listed order. The values sum to one.
 
 `options` is a list of keys, or a map from each key to a description of what
-the option means. A NULL description names the option by its key alone.
+the option means. A NULL description names the option by its key alone. The
+model reads the options sorted by key, as in its training, so the order in
+which they are listed changes the order of the result and not the
+probabilities.
 
 ```sql
 SET dcs_context_tokens = 2048;
@@ -152,7 +155,7 @@ SELECT dcs_decide('Clef-Flash-Q4_K_M.gguf',
 ```
 
 ```
-{present=0.02216382715902643, absent=0.26480626692368353, family=0.5384573295201587, not_mentioned=0.17457257639713128}
+{present=0.015923933101954352, absent=0.19096609944483192, family=0.5318651294987466, not_mentioned=0.2612448379544671}
 ```
 
 The supported head is Clef (`ggml-org/Clef-Flash-GGUF` and
@@ -176,11 +179,12 @@ x86-64 CPU, Q4_K_M files, 10 threads:
 |---|---|---|---|---|---|
 | chat | Qwen3-4B-Instruct-2507 | 12/12 | 0.974 | 0.016 | 0.031 |
 | chat | MedGemma 2 E4B | 9/12 | 0.963 | 0.443 | 3.066 |
-| decision | Clef-Flash | 11/12 | 0.819 | 0.242 | 0.513 |
+| decision | Clef-Flash | 10/12 | 0.830 | 0.247 | 0.473 |
 
 Confidence is the largest probability. MedGemma 2 is wrong on three cases
-while giving the correct label at most 0.0003; Clef-Flash is wrong on one, at
-0.938 for its answer and 0.029 for the correct one. Twelve cases on one
+while giving the correct label at most 0.0003. Clef-Flash is wrong on two: one
+near a tie, at 0.495 for its answer and 0.434 for the correct one, and one at
+0.922 for its answer and 0.045 for the correct one. Twelve cases on one
 phenotype are a smoke test: they do not rank these models and do not show
 that any of them is calibrated.
 
