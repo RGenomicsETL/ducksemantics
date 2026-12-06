@@ -618,6 +618,9 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
 - [Semantic relations](docs/semantic-relations.md) documents HPO,
   Monarch, literature, source-release, hypothesis and contribution
   contracts.
+- [SemanticSQL ontologies](docs/semantic-sql.md) documents the
+  `dcs_semsql_*` macros: concept resolution, codes and closure over an
+  attached SemanticSQL database.
 - [Clinical data](docs/clinical-data.md) documents the FHIR and OMOP
   SQL bindings and a FHIR REST server and client in SQL over ducknng.
 - [R package walkthrough](r/Rduckclinsemantics/README.md) exercises

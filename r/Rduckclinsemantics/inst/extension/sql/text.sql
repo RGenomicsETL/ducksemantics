@@ -1,0 +1,52 @@
+-- Lexical text primitives: normalisation, word tokens with character offsets,
+-- and dictionary annotation of free text against an alias relation.
+
+-- Lower case, every run of characters that are not Unicode letters or digits
+-- as one space, trimmed.
+CREATE OR REPLACE MACRO dcs_normalize(t) AS
+  trim(regexp_replace(lower(t), '[^\p{L}\p{N}]+', ' ', 'g'));
+
+-- Word tokens of `t`: runs of Unicode letters and digits. Offsets count
+-- characters and are half-open:
+-- substr(t, start_offset + 1, end_offset - start_offset) is the token.
+CREATE OR REPLACE MACRO dcs_text_tokens(t) AS TABLE
+  WITH parts AS (
+    SELECT regexp_extract_all(t, '[\p{L}\p{N}]+') AS tokens,
+           regexp_split_to_array(t, '[\p{L}\p{N}]+') AS gaps
+  ),
+  placed AS (
+    SELECT i, tokens[i] AS token,
+           sum(length(gaps[i]) + length(tokens[i])) OVER (ORDER BY i) AS end_offset
+    FROM parts, range(1, len(tokens) + 1) r(i)
+  )
+  SELECT i::INTEGER AS token_index, token,
+         (end_offset - length(token))::INTEGER AS start_offset,
+         end_offset::INTEGER AS end_offset
+  FROM placed
+  ORDER BY i;
+
+-- Spans of `t` whose normalised text equals a normalised alias. `aliases` names
+-- a relation with columns node_id and alias. A span is at most `max_tokens`
+-- tokens long. A match inside a longer match is dropped, so the result holds
+-- the longest matches only.
+CREATE OR REPLACE MACRO dcs_annotate(t, aliases, max_tokens := 8) AS TABLE
+  WITH token AS (SELECT * FROM dcs_text_tokens(t)),
+  span AS (
+    SELECT a.start_offset, b.end_offset,
+           substr(t, a.start_offset + 1, b.end_offset - a.start_offset) AS span
+    FROM token a
+    JOIN token b ON b.token_index BETWEEN a.token_index AND a.token_index + max_tokens - 1
+  ),
+  hit AS (
+    SELECT DISTINCT s.start_offset, s.end_offset, s.span, d.node_id
+    FROM span s
+    JOIN query_table(aliases) d ON dcs_normalize(d.alias) = dcs_normalize(s.span)
+  )
+  SELECT node_id, span, start_offset, end_offset
+  FROM hit h
+  WHERE NOT EXISTS (
+    SELECT 1 FROM hit o
+    WHERE o.start_offset <= h.start_offset AND o.end_offset >= h.end_offset
+      AND (o.start_offset < h.start_offset OR o.end_offset > h.end_offset)
+  )
+  ORDER BY start_offset, end_offset, node_id;

@@ -517,6 +517,8 @@ duckdb_state dcs_register_tokenizers(duckdb_connection connection);
 duckdb_state dcs_register_embeddinggemma(duckdb_connection connection);
 duckdb_state dcs_register_lfm2(duckdb_connection connection);
 duckdb_state dcs_register_choose(duckdb_connection connection);
+bool dcs_register_semsql(duckdb_connection connection, duckdb_extension_info info,
+                         struct duckdb_extension_access *access);
 
 DUCKDB_EXTENSION_ENTRYPOINT(duckdb_connection connection, duckdb_extension_info info,
                             struct duckdb_extension_access *access) {
@@ -551,5 +553,5 @@ DUCKDB_EXTENSION_ENTRYPOINT(duckdb_connection connection, duckdb_extension_info 
         access->set_error(info, "failed to register dcs_choose()");
         return false;
     }
-    return true;
+    return dcs_register_semsql(connection, info, access);
 }

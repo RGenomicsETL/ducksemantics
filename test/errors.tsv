@@ -91,3 +91,5 @@ SELECT dcs_choose('build/fixtures/valid.gguf', 'x', list_transform(range(257), i
 SET dcs_context_tokens = 8; SELECT dcs_choose('build/fixtures/valid.gguf', 'x', ['a']);	dcs_context_tokens must be at least 256
 SET dcs_threads = -1; SELECT dcs_choose('build/fixtures/valid.gguf', 'x', ['a']);	dcs_threads must be 0 or greater
 SET dcs_gpu_layers = -1; SELECT dcs_choose('build/fixtures/valid.gguf', 'x', ['a']);	dcs_gpu_layers must be 0 or greater
+FROM dcs.dcs_semsql_resolve('nope', 'heart attack');	Table with name "nope.statements" does not exist
+ATTACH ':memory:' AS empty; FROM dcs.dcs_semsql_labels('empty');	Table with name statements does not exist

@@ -8,6 +8,7 @@ local({
     "r/Rduckclinsemantics/README.md" = "r-package.html",
     "docs/semantic-relations.md" = "semantic-relations.html",
     "docs/native-kernels.md" = "native-kernels.html",
+    "docs/semantic-sql.md" = "semantic-sql.html",
     "docs/clinical-data.md" = "clinical-data.html",
     "docs/roadmap.md" = "roadmap.html"
   )
@@ -16,6 +17,7 @@ local({
     "r/Rduckclinsemantics/README.md" = "R package",
     "docs/semantic-relations.md" = "Relations",
     "docs/native-kernels.md" = "Kernels",
+    "docs/semantic-sql.md" = "SemanticSQL",
     "docs/clinical-data.md" = "Clinical data",
     "docs/roadmap.md" = "Roadmap"
   )
@@ -29,6 +31,7 @@ local({
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
     "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
                                  "logits_digest", "Determinism"),
+    "docs/semantic-sql.md" = c("dcs_semsql_resolve", "MONDO:0005068"),
     "docs/clinical-data.md" = c("dcs_fhir_codings", "FHIR REST server"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )

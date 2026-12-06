@@ -9,7 +9,8 @@ if (!file.exists(file.path(root, "description.yml"))) {
 package <- file.path(root, "r", "Rduckclinsemantics")
 bundle <- file.path(package, "inst", "extension")
 paths <- c("Makefile", "description.yml", "LICENSE", "src", "duckdb_capi",
-           "scripts/append_metadata.sh", "test", "third_party/llama.cpp")
+           "scripts/append_metadata.sh", "scripts/embed_sql.sh", "sql", "test",
+           "third_party/llama.cpp")
 files <- unlist(lapply(paths, function(path) {
   if (dir.exists(path)) list.files(path, recursive = TRUE, full.names = TRUE)
   else path
