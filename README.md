@@ -3,45 +3,52 @@
 
 # DuckClinSemantics
 
-DuckClinSemantics lets DuckDB read local GGUF model files, tokenize and
-embed text, and score source passages in the same database as the
-versioned records those passages came from. The extension is C11 over
-DuckDB’s stable C extension ABI; typed model decisions run on a vendored
-llama.cpp. You provide model weights as a local file; the package does
-not bundle or download them.
+DuckClinSemantics is clinical semantics inside DuckDB SQL. It is a
+DuckDB extension, `duckclinsemantics`, and an R package,
+`Rduckclinsemantics`, that put four things in one database:
 
-The purpose of that design is traceability. A similarity score tells you
-which passage to inspect first, not whether the passage is true. Mondo
-and DisMech imports therefore keep their provider, release and SHA-256
-receipt. Scores, hypotheses and reviewed contribution artifacts remain
-separate relations that point back to exact source rows and spans.
+- **Local models.** The extension reads GGUF files and runs tokenizers,
+  EmbeddingGemma embeddings and ColBERT scoring as SQL functions.
+- **Typed decisions.** `dcs_choose` asks a local chat model a question
+  and returns one value from a list you supply, never free text.
+- **Retrieval.** Model scores rank source passages and stay joined to
+  the source rows, spans and citations they came from.
+- **Ontology relations.** Mondo and DisMech imports keep their provider,
+  release and SHA-256 receipt; Monarch relations are release-cataloged;
+  HPO observations must match the source span they cite.
 
-This page is one executed session against a real EmbeddingGemma-300M
-model and verbatim upstream fixtures. The render requires the model
-named by `DCS_EMBED_MODEL`; no result is precomputed.
+A score tells you which passage to inspect first, not whether the
+passage is true. Scores, hypotheses and reviewed contribution artifacts
+are therefore separate relations that point back to exact source rows.
 
-## What this session demonstrates
+Model weights are local files that you supply. The package does not
+bundle or download them.
 
-| Property                                                     | Executed result                                    |
-|--------------------------------------------------------------|----------------------------------------------------|
-| A caller-supplied GGUF runs through the extension            | model metadata, tokenization and embeddings below  |
-| Imported source rows are release-bound and byte-verified     | Mondo and DisMech receipts, plus a rejected digest |
-| Retrieval does not manufacture evidence                      | ranked mechanisms joined to their own citations    |
-| A reviewed hypothesis cites exact source text                | hypothesis and source-span validation              |
-| Contribution output is reviewable, not automatic publication | pinned DisMech schema receipt                      |
+## Install
 
-## Install and connect
+The extension is C11 over DuckDB’s stable C extension API v1.5.6; model
+decisions run on a vendored llama.cpp. Build it from a checkout and load
+it unsigned:
 
-From a repository checkout, install the package and its bundled
-extension:
+``` sh
+make all
+duckdb -unsigned -c "LOAD 'build/duckclinsemantics.duckdb_extension';"
+```
+
+The R package bundles the same extension:
 
 ``` sh
 make r-bootstrap
 R CMD INSTALL r/Rduckclinsemantics
 ```
 
-The same canonical C source list builds the standalone extension with
-`make` or CMake. Model weights remain outside the package.
+## Tour
+
+The rest of this page is one executed R session against an
+EmbeddingGemma-300M model and verbatim upstream fixtures. The render
+requires the model named by `DCS_EMBED_MODEL`; no result is precomputed.
+Section 2 is the exception: it needs a chat model, so its output is
+pasted from a DuckDB CLI run.
 
 ``` r
 library(Rduckclinsemantics)
@@ -65,8 +72,7 @@ WHERE extension_name = 'duckclinsemantics';
 ## 1. Bring your own model
 
 Set `DCS_EMBED_MODEL` to an EmbeddingGemma-300M GGUF file. The render
-fails here instead of silently replacing the model example with fixture
-output.
+stops here if the file is missing.
 
 ``` r
 embed_model <- normalizePath(
@@ -92,7 +98,46 @@ WHERE key IN ('general.architecture', 'general.name',
 ORDER BY key;
 ```
 
-## 2. Tokens and vectors
+## 2. Typed decisions
+
+`dcs_choose(model, prompt, choices)` renders the prompt through the chat
+template in the GGUF file and constrains the reply with a grammar that
+accepts only the listed strings. Run in the DuckDB CLI from the
+directory that holds the Qwen3-4B-Instruct-2507 Q4_K_M file:
+
+``` sql
+CREATE TABLE notes(case_id INTEGER, note VARCHAR);
+INSERT INTO notes VALUES
+  (1, '4-year-old boy with global developmental delay. First generalized tonic-clonic seizure at 18 months.'),
+  (2, 'Girl with short stature and cleft palate. No history of seizures; EEG normal.'),
+  (3, 'Adult with progressive ataxia and peripheral neuropathy. Mother had epilepsy.'),
+  (4, 'Infant with hypotonia and feeding difficulties, referred for exome sequencing.');
+SELECT case_id,
+       dcs_choose('Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
+         'You label clinical case text for one phenotype. Phenotype: Seizure (HP:0001250). '
+         || 'Answer present if the patient has it, absent if the text excludes it in the patient, '
+         || 'family if only a relative has it, not_mentioned otherwise. Reply with the label only.'
+         || chr(10) || chr(10) || 'Case text: ' || note,
+         ['present', 'absent', 'family', 'not_mentioned']) AS seizure
+FROM notes
+ORDER BY case_id;
+```
+
+    | case_id |    seizure    |
+    |--------:|---------------|
+    | 1       | present       |
+    | 2       | absent        |
+    | 3       | family        |
+    | 4       | not_mentioned |
+
+The grammar fixes the form of the answer, not its correctness. With a
+shorter instruction the same model labels case 3 `present`, so measure
+each prompt against labelled rows; `make decision-bench` does this for a
+list of models. Consecutive rows share the instruction prefix, which the
+model reuses from its KV cache with bitwise-identical output on CPU (see
+[Determinism](docs/native-kernels.md#determinism)).
+
+## 3. Tokens and vectors
 
 Tokenization uses the vocabulary stored in the same GGUF file. Gemma
 control tokens are omitted during decoding, so the input text
@@ -176,7 +221,7 @@ ORDER BY text_id;
 These vectors are local model outputs. Their dot products are
 similarities, not calibrated probabilities.
 
-## 3. Load source records at a date
+## 4. Load source records at a date
 
 The bundled Mondo fixture contains complete term stanzas from release
 `v2026-10-06`. The DisMech fixture is the verbatim Marfan syndrome
@@ -269,7 +314,7 @@ conditionMessage(tamper_error)
 #> [1] "Source artifact SHA-256 does not match its receipt."
 ```
 
-## 4. Ask a question
+## 5. Ask a question
 
 The DisMech record contains six pathophysiology descriptions. Document
 vectors use `retrieval_document`; the question uses `retrieval_query`.
@@ -342,7 +387,7 @@ ORDER BY s.cosine DESC;
 
 </div>
 
-## 5. A score is not evidence
+## 6. A score is not evidence
 
 Citation fields are joined from the source record after ranking.
 Retrieval cannot add a citation that the source does not contain.
@@ -444,7 +489,7 @@ WHERE d.field_path = '/disease_term/term/id';
 
 </div>
 
-## 6. Record a reviewed hypothesis
+## 7. Record a reviewed hypothesis
 
 A hypothesis is an observation, not a source fact. This example records
 a human-authored causal claim, its review state, and one exact source
@@ -513,7 +558,7 @@ keys, then checks the zero-based half-open span against the versioned
 field text. Abstentions remain valid observations but carry neither
 confidence nor source spans.
 
-## 7. Build a reviewable contribution
+## 8. Build a reviewable contribution
 
 Accepted or revised observations can become contribution artifacts. This
 DisMech payload uses fields and enums from a pinned LinkML schema
@@ -564,10 +609,11 @@ imported DisMech relation and is not published automatically.
 DBI::dbDisconnect(conn, shutdown = TRUE)
 ```
 
-## Boundaries and reference
+## Reference
 
 - [Native kernels](docs/native-kernels.md) documents SQL signatures,
-  supported architectures, numerical tolerances and oracle commands.
+  supported architectures, typed decisions, determinism, numerical
+  tolerances and oracle commands.
 - [Semantic relations](docs/semantic-relations.md) documents HPO,
   Monarch, literature, source-release, hypothesis and contribution
   contracts.
@@ -579,10 +625,11 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
   accounting. Its `bench_ducksemantics_grounding()` adapter consumes the
   hypothesis relation.
 
-DuckClinSemantics does not run arbitrary GGUF architectures. It does not
-treat model scores as calibrated confidence, copy RClinVarbitration’s
-source history, or publish ontology and knowledge-base contributions
-without human action.
+DuckClinSemantics runs the GGUF architectures listed in the native
+kernel reference and any chat model llama.cpp loads for `dcs_choose`.
+Model scores are not calibrated confidence, and ontology and
+knowledge-base contributions are not published without human action.
+Nothing here is clinically validated.
 
 ## Reproduce
 
@@ -600,8 +647,7 @@ DCS_EMBED_MODEL=/path/to/embeddinggemma-300M-Q8_0.gguf make readme
 ```
 
 `make readme` executes every chunk, writes `README.md`, and builds the
-static site from that rendered Markdown. The reference model is
-revision-pinned and SHA-256-verified in CI but is not distributed with
-the package. Mondo fixture content is CC BY 4.0; DisMech fixture content
-retains its BSD 3-Clause notice. See
-`r/Rduckclinsemantics/inst/LICENSE.note`.
+static site from that rendered Markdown. CI downloads a revision-pinned,
+SHA-256-verified reference model; the package does not distribute it.
+Mondo fixture content is CC BY 4.0; DisMech fixture content retains its
+BSD 3-Clause notice. See `r/Rduckclinsemantics/inst/LICENSE.note`.

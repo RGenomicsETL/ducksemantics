@@ -1,6 +1,6 @@
 #' Locate the bundled DuckDB extension
 #'
-#' The artifact uses DuckDB's stable C extension ABI, version 1.2.0. It is
+#' The artifact uses DuckDB's stable C extension API, version 1.5.6. It is
 #' built for the installation platform; no model weights are bundled.
 #'
 #' @return Absolute path to the installed extension.

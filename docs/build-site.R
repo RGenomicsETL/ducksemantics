@@ -14,17 +14,19 @@ local({
     "README.md" = "Overview",
     "r/Rduckclinsemantics/README.md" = "R package",
     "docs/semantic-relations.md" = "Relations",
-    "docs/native-kernels.md" = "Kernels"
+    "docs/native-kernels.md" = "Kernels",
+    "docs/roadmap.md" = "Roadmap"
   )
   generated <- c(
     "README.Rmd" = "README.md",
     "r/Rduckclinsemantics/README.Rmd" = "r/Rduckclinsemantics/README.md"
   )
   required_claims <- list(
-    "README.md" = c("readme-hypothesis-1", "dcs_embed"),
+    "README.md" = c("readme-hypothesis-1", "dcs_embed", "dcs_choose"),
     "r/Rduckclinsemantics/README.md" = c("walkthrough-h1", "state-abstained"),
     "docs/semantic-relations.md" = c("dcs_hypothesis_source", "Rejection behavior"),
-    "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile"),
+    "docs/native-kernels.md" = c("dcs_generate_stats", "Verified native prefill profile",
+                                 "logits_digest", "Determinism"),
     "docs/roadmap.md" = c("Explicit shared-prefix generation", "physical prompt work")
   )
 
@@ -63,12 +65,14 @@ local({
   relink <- function(text, source) {
     for (target in names(pages)) {
       relative <- relative_path(source, target)
-      text <- gsub(
-        paste0("](", relative, ")"),
-        paste0("](", pages[[target]], ")"),
-        text,
-        fixed = TRUE
-      )
+      for (end in c(")", "#")) {
+        text <- gsub(
+          paste0("](", relative, end),
+          paste0("](", pages[[target]], end),
+          text,
+          fixed = TRUE
+        )
+      }
     }
     base <- dirname(source)
     prefix <- if (base == ".") repository else paste0(repository, base, "/")

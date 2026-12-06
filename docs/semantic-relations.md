@@ -1,23 +1,31 @@
 # Semantic relation contracts
 
-DuckClinSemantics owns ontology graphs, HPO extraction observations,
-release-cataloged Monarch gene/phenotype/disease relations, including narrow
-read-only projections of caller-attached dated Monarch packs, semantic and
-literature retrieval, source-grounded judgments, reviewed hypothesis
-observations, and real model/provider protocols. Bulk values are data frames or caller-owned DuckDB relations; S7 is
-reserved for prompt, embedding, parser, and annotator provider protocols.
+The `Rduckclinsemantics` R package defines the relations below and validates
+them. It covers:
 
-`RClinVarbitration` owns ClinVar and append-only PubMed/Europe PMC source
-relations; DuckClinSemantics consumes their caller-owned source-order literature
-projection without writing a copy.
+- ontology graphs and HPO extraction observations;
+- release-cataloged Monarch gene, phenotype and disease relations, including
+  read-only projections of caller-attached dated Monarch packs;
+- semantic and literature retrieval;
+- source-grounded judgments, reviewed hypotheses and contribution artifacts.
+
+Bulk values are data frames or caller-owned DuckDB relations. S7 classes are
+used only for prompt, embedding, parser and annotator provider protocols.
+
+The contracts and their validators are the authority:
+
+- a lexical HPO candidate is not an observation;
+- an observation validates its exact source span;
+- a Monarch fact keeps its provider and release identity through a typed
+  catalog;
+- literature retrieval binds a provider and an exact cataloged source-order
+  cutoff, selects each article's latest event, drops deletion events, and joins
+  only that event's sections.
+
+Two neighbouring projects own adjacent data. `RClinVarbitration` owns ClinVar
+and append-only PubMed/Europe PMC source relations; DuckClinSemantics reads its
+caller-owned source-order literature projection without writing a copy.
 `VariantStoryBench` owns all evaluation and benchmark APIs.
-
-The semantic authority is the documented relational contracts and their
-validators: lexical HPO candidates are not observations; observations validate
-their exact source spans; Monarch facts retain provider/release identity through
-a typed catalog; and literature retrieval binds a provider plus exact cataloged
-source-order cutoff, selects each article's latest event, drops deletion events,
-and joins only that event's sections.
 
 | Relation or operation | Authority | DuckClinSemantics responsibility |
 |---|---|---|

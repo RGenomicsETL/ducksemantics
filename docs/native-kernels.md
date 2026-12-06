@@ -60,11 +60,17 @@ model can still select the wrong choice, so measure a prompt against labelled
 rows before relying on it.
 
 ```sql
-SELECT case_id,
-       dcs_choose('medgemma-2-E4B-it-Q4_K_M.gguf',
-                  'Does the patient have seizures? Case text: ' || note,
-                  ['present', 'absent', 'family', 'not_mentioned']) AS seizure
-FROM cases;
+SELECT dcs_choose('Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
+  'You label clinical case text for one phenotype. Phenotype: Seizure (HP:0001250). '
+  || 'Answer present if the patient has it, absent if the text excludes it in the patient, '
+  || 'family if only a relative has it, not_mentioned otherwise. Reply with the label only.'
+  || chr(10) || chr(10)
+  || 'Case text: Adult with progressive ataxia and peripheral neuropathy. Mother had epilepsy.',
+  ['present', 'absent', 'family', 'not_mentioned']) AS seizure;
+```
+
+```
+family
 ```
 
 `choices` holds 1 to 256 distinct, non-empty strings. A NULL argument gives a
@@ -73,9 +79,9 @@ prompt that does not fit the context raise errors.
 
 A loaded model stays in memory for the life of the process, and calls on one
 model run one at a time. The model keeps the previous prompt in its KV cache
-and evaluates only the tokens after the longest prefix the new prompt shares
-with it. Put the instruction first and the row text last so that consecutive
-rows share the instruction.
+and reuses the longest shared prompt prefix, rounded down to a multiple of 64
+tokens; it evaluates the rest. Put the instruction first and the row text last
+so that consecutive rows share the instruction.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -101,6 +107,7 @@ row.
 | `generated_tokens` | Reply tokens sampled |
 | `decode_tokens` | Single-token forward passes after the prompt; the last reply token needs none |
 | `threads` | CPU threads of the model context |
+| `logits_digest` | FNV-1a 64 hash of the full-vocabulary logits that start the reply |
 | `model_load_seconds` | Model-cache lookup, or loading on first use |
 | `prefill_seconds` | Evaluating `prefill_tokens` |
 | `decode_seconds` | Sampling and evaluating the reply |
@@ -135,10 +142,61 @@ GROUP BY filename ORDER BY filename;
 The numbers depend on the CPU, its load, the model quantization and the
 prompt. Compare runs made on the same idle machine.
 
+`make decision-bench DCS_DECISION_MODELS=a.gguf:b.gguf` runs the labelled
+workload in `test/bench/dcs_decisions.sql` with every listed model: 12 short
+case texts, each labelled with the status of Seizure (HP:0001250). It prints
+the correct count, rates and wrong answers per model, and writes the per-row
+measurements to `build/bench/`. On an Intel Core i5-13500 with the default
+threads, the Q4_K_M files gave:
+
+```
+┌────────────────────────────────────┬─────────┬─────────────┬────────────┬────────┬─────────┐
+│               model                │ correct │ prefill_tps │ decode_tps │ load_s │ total_s │
+├────────────────────────────────────┼─────────┼─────────────┼────────────┼────────┼─────────┤
+│ Qwen3-4B-Instruct-2507-Q4_K_M.gguf │ 12/12   │ 77.2        │ 9.8        │ 1.28   │ 7.17    │
+│ medgemma-2-E4B-it-Q4_K_M.gguf      │ 9/12    │ 84.9        │ 7.5        │ 1.27   │ 7.41    │
+└────────────────────────────────────┴─────────┴─────────────┴────────────┴────────┴─────────┘
+┌───────────────────────────────┬───────────────────────────────────────┐
+│             model             │                 wrong                 │
+├───────────────────────────────┼───────────────────────────────────────┤
+│ medgemma-2-E4B-it-Q4_K_M.gguf │ ['3:absent', '7:absent', '11:absent'] │
+└───────────────────────────────┴───────────────────────────────────────┘
+```
+
+Twelve cases are a smoke test of the prompt and the runtime, not an accuracy
+estimate.
+
 `make test` runs the cases that need no model. With `DCS_CHOOSE_MODEL` set to a
 chat model GGUF it also runs `test/model`. That set passes on Linux x86-64 with
-the Q4_K_M quantization of MedGemma 2 E4B on CPU. GPU offload and other models
-are unverified.
+the Q4_K_M quantizations of MedGemma 2 E4B and Qwen3-4B-Instruct-2507 on CPU.
+GPU offload and other models are unverified.
+
+### Determinism
+
+A decision depends only on the prompt, the choices, the model file and the
+build, not on the KV cache state or the thread count. Two mechanisms give this:
+
+- The prompt is evaluated in batches that end at absolute token positions
+  divisible by 64, and only whole 64-token blocks are reused from the cache. A
+  cached prefix therefore holds the same values a fresh evaluation computes,
+  and the evaluated tail is split into the same batches either way.
+- Sampling is greedy under the choice grammar, so equal logits give an equal
+  choice.
+
+`logits_digest` makes the claim checkable per row: equal digests mean the
+reply started from bitwise-identical logits. `test/model/dcs_choose_determinism.sql`
+asserts that a prompt whose prefix comes from the cache and the same prompt
+evaluated fresh give one digest, and that 1 and 10 threads give one digest.
+
+Verified: on one Linux x86-64 build (GCC 13.3, `GGML_NATIVE=OFF` AVX2 CPU
+backend, no OpenMP) on an
+Intel Core i5-13500, CPU only, Qwen3-4B-Instruct-2507 Q4_K_M gave one digest
+for fresh evaluation at 1, 2, 4, 7, 13 and 20 threads and for a run that
+reused 64 cached tokens. MedGemma 2 E4B Q4_K_M passes the same test file.
+
+Not verified: GPU offload (`dcs_gpu_layers > 0`), other CPUs and instruction
+sets, other compilers, build flags or llama.cpp commits, and concurrent
+queries on one model. Digests are not expected to match across those.
 
 ## Model runtime
 
@@ -586,15 +644,16 @@ run. Results are in `build/prefill-audit/benchmark-packed.txt` and
 ## Build and test
 
 ```sh
-make           # build/duckclinsemantics.duckdb_extension (C compiler + POSIX sh only)
+make           # build/duckclinsemantics.duckdb_extension (C11 and C++17 compilers, cmake)
 make test      # C-generated fixtures; SQL assertions and expected errors on the DuckDB CLI
 make sanitize  # the same suite against an ASan/UBSan build of the extension
 make fuzz      # 20,000 mutations per seed through the reader, under ASan/UBSan
 make audit     # R oracle comparison on real models (needs duckdb and Rgguf for R)
 ```
 
-Loading needs `allow_unsigned_extensions` (`duckdb -unsigned`). The repository
-contains C, shell and R only.
+Loading needs `allow_unsigned_extensions` (`duckdb -unsigned`). The extension
+source is C11, scripts are shell and R, and the only C++ is the vendored
+llama.cpp runtime.
 
 Verification:
 
@@ -773,6 +832,5 @@ its unusually low rate is not representative of ordinary BF16 model weights.
 
 ## Roadmap
 
-Candidate typed-decision, shared-prefix generation, and encoder-backed decision
-work is tracked in [the roadmap](roadmap.md). The roadmap is separate from this
-implemented and verified kernel reference. Model weights remain caller-supplied.
+Candidate typed-decision, shared-prefix generation and encoder-backed decision
+work is in [the roadmap](roadmap.md).

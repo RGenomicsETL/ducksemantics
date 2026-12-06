@@ -14,8 +14,9 @@ Authors@R: c(
     person(given = "The ggml authors", role = "cph",
            comment = "Bundled llama.cpp and ggml sources (MIT)")
     )
-Description: A CPU-only DuckDB extension for GGUF inspection, tokenization,
-    dense embeddings, late-interaction retrieval, and local text generation,
+Description: A DuckDB extension for GGUF inspection, tokenization, dense
+    embeddings, late-interaction retrieval, local text generation, and typed
+    decisions by local chat models through a bundled 'llama.cpp' runtime,
     together with DuckDB-native ontology graphs, validated Human Phenotype Ontology
     (HPO) observations, typed release-cataloged Monarch relations including
     read-only projections of attached dated packs, provider/snapshot-catalog-bound

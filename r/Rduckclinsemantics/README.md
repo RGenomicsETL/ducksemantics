@@ -10,17 +10,16 @@ matches the exact span it cites, a Monarch fact only within a cataloged
 provider release, and a literature hit only from the article version
 visible at a named snapshot.
 
-These contracts exist because each project has one authority.
-RClinVarbitration owns ClinVar and PubMed source history.
-`Rduckclinsemantics` validates and queries semantic relations without
-copying that history. VariantStoryBench owns case ranking and
-evaluation. This walkthrough executes the acceptance and rejection paths
-that sit between them.
+Each project has one authority. RClinVarbitration owns ClinVar and
+PubMed source history. `Rduckclinsemantics` validates and queries
+semantic relations without copying that history. VariantStoryBench owns
+case ranking and evaluation. This walkthrough executes the acceptance
+and rejection paths that sit between them.
 
 ## Install
 
-From a source checkout, install the package with its bundled stable-ABI
-extension:
+From a source checkout, install the package with its bundled extension.
+The source build needs C11 and C++17 compilers and cmake:
 
 ``` sh
 make r-install
@@ -341,6 +340,10 @@ for candidate, evaluation and grounding relations.
 - `?dcs_hpo_observations` documents span validation.
 - `?dcs_monarch_query` documents exact and cutoff selection.
 - `?dcs_literature_retrieve` documents snapshot semantics.
+- The [native kernel reference](../../docs/native-kernels.md) documents
+  the SQL functions of the bundled extension, whose path
+  `dcs_extension_path()` returns, including typed decisions with
+  `dcs_choose`.
 
 Render this file with `Rscript tools/render-readme.R`. The renderer
 rejects disabled example chunks. Package checks execute the same
