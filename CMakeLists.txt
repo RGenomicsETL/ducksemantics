@@ -42,7 +42,7 @@ target_link_libraries(dcs_llm PRIVATE llama)
 
 # Native Make and distribution CMake compile the same canonical translation units.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/sources.list" DCS_SOURCES)
-add_library(Rduckclinsemantics SHARED ${DCS_SOURCES})
+add_library(duckclinsemantics SHARED ${DCS_SOURCES})
 set_target_properties(duckclinsemantics PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED YES
