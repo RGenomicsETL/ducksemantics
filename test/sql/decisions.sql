@@ -11,6 +11,8 @@ SELECT CASE WHEN dcs.dcs_choice('status', 'Present?', MAP {'yes': NULL, 'no': 'A
 SELECT CASE WHEN dcs_decide('missing.gguf', NULL, [dcs.dcs_boolean('a', 'Present?')]) IS NULL
   AND dcs_decide(NULL, 's', [dcs.dcs_boolean('a', 'Present?')]) IS NULL
   AND dcs_decide('missing.gguf', 's', NULL) IS NULL
+  AND dcs_decide('missing.gguf', 's', 'q', NULL::VARCHAR[]) IS NULL
+  AND dcs_decide('missing.gguf', 's', 'q', NULL::MAP(VARCHAR, VARCHAR)) IS NULL
   THEN true ELSE error('joint decision NULL propagation') END;
 
 SELECT CASE WHEN count(*) = 3 THEN true ELSE error('decision field macros are installable') END

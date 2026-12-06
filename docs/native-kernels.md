@@ -166,8 +166,10 @@ decision head, and `dcs_choose` and `dcs_choose_probabilities` reject a
 decision model.
 
 The head reads the whole prompt in one batch, so the prompt must fit
-`dcs_context_tokens` and nothing is reused between rows. A NULL argument gives
-a NULL result. `options` holds 1 to 256 distinct, non-empty keys. Keys must
+`dcs_context_tokens` and nothing is reused between rows. A typed NULL argument
+gives a NULL result. Cast a NULL `options` argument to `VARCHAR[]` or
+`MAP(VARCHAR, VARCHAR)` so DuckDB can select the overload.
+`options` holds 1 to 256 distinct, non-empty keys. Keys must
 contain no Clef marker prefix (`<<clef:`). The C boundary hides llama.cpp's
 internal `llama-ext.h` API; runtime updates require decision-head tests.
 
