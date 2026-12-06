@@ -52,7 +52,7 @@ GGUF_FILES ?= $(wildcard /root/bebelm/*.gguf)
 
 TEST_EXTENSION ?= $(ARTIFACT)
 
-.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check choose-bench
+.PHONY: all test native-tests native-test-artifacts test-prebuilt fixtures sanitize fuzz audit quant-oracle prefill-test prefill-bench prefill-sanitize clean vendor-check choose-bench decision-bench
 all: $(ARTIFACT)
 
 # GGML_NATIVE=OFF keeps the artifact portable: x86-64 builds assume AVX2.
@@ -155,6 +155,13 @@ choose-bench: $(ARTIFACT)
 	@mkdir -p build/bench
 	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS);"; cat test/bench/dcs_choose.sql; } | \
 	  DCS_BENCH_OUT=build/bench/dcs_choose-$$(date +%Y%m%dT%H%M%S).parquet $(DUCKDB) -unsigned
+# Labelled decisions answered by every model in DCS_DECISION_MODELS, a
+# colon-separated list of chat model GGUF paths; one Parquet file per run.
+decision-bench: $(ARTIFACT)
+	@test -n "$(DCS_DECISION_MODELS)" || { echo "set DCS_DECISION_MODELS to chat model GGUF paths separated by ':'" >&2; exit 1; }
+	@mkdir -p build/bench
+	{ echo "LOAD '$(ARTIFACT)'; SET dcs_threads = $(DCS_THREADS);"; cat test/bench/dcs_decisions.sql; } | \
+	  DCS_BENCH_OUT=build/bench/dcs_decisions-$$(date +%Y%m%dT%H%M%S).parquet $(DUCKDB) -unsigned
 prefill-sanitize: build/asan/lfm2_prefill_test
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 build/asan/lfm2_prefill_test "$(LFM2_MODEL)" smoke
 
