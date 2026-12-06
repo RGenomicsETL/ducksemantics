@@ -20,7 +20,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$work/build" &&
     cp -R "$root/build/fixtures" "$work/build/fixtures" &&
-    cp -R "$root/test" "$work/test" || exit 1
+    cp -R "$root/test" "$work/test" &&
+    cp -R "$root/sql" "$work/sql" &&
+    cp -R "$root/examples" "$work/examples" || exit 1
 cd "$work" || exit 1
 failed=0
 
@@ -79,5 +81,51 @@ if [ -n "${DCS_CHOOSE_MODEL:-}" ]; then
     fi
 else
     echo "skip test/model (set DCS_CHOOSE_MODEL to a chat model GGUF)"
+fi
+
+# Ontology joins need the SemanticSQL Mondo database and DuckDB's sqlite
+# extension, installed beforehand.
+if [ -n "${DCS_MONDO_DB:-}" ]; then
+    if [ -f "$DCS_MONDO_DB" ]; then
+        for script in test/mondo/*.sql; do
+            if output=$({ printf "LOAD sqlite;\nATTACH '%s' AS mondo (TYPE sqlite, READ_ONLY);\n" \
+                              "$DCS_MONDO_DB"; cat "$script"; } | session 2>&1); then
+                echo "ok   $script"
+            else
+                echo "FAIL $script"
+                printf '%s\n' "$output" | tail -5
+                failed=1
+            fi
+        done
+    else
+        echo "FAIL DCS_MONDO_DB is not a file: $DCS_MONDO_DB"
+        failed=1
+    fi
+else
+    echo "skip test/mondo (set DCS_MONDO_DB to a SemanticSQL mondo.db)"
+fi
+
+# The FHIR server test installs ducknng and this extension into a private
+# extension directory so that the example script can LOAD them by name.
+if [ -n "${DCS_DUCKNNG_EXTENSION:-}" ]; then
+    if [ -f "$DCS_DUCKNNG_EXTENSION" ]; then
+        ducknng=$(cd "$(dirname "$DCS_DUCKNNG_EXTENSION")" && pwd)/$(basename "$DCS_DUCKNNG_EXTENSION")
+        for script in test/ducknng/*.sql; do
+            if output=$({ printf "SET extension_directory = '%s';\nINSTALL '%s';\nINSTALL '%s';\n" \
+                              "$work/extensions" "$ducknng" "$extension"; cat "$script"; } |
+                        timeout 120 "$duckdb" -unsigned -bail -noheader -list 2>&1); then
+                echo "ok   $script"
+            else
+                echo "FAIL $script"
+                printf '%s\n' "$output" | tail -5
+                failed=1
+            fi
+        done
+    else
+        echo "FAIL DCS_DUCKNNG_EXTENSION is not a file: $DCS_DUCKNNG_EXTENSION"
+        failed=1
+    fi
+else
+    echo "skip test/ducknng (set DCS_DUCKNNG_EXTENSION to ducknng.duckdb_extension)"
 fi
 exit $failed

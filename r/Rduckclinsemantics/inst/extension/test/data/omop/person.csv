@@ -1,0 +1,4 @@
+person_id,gender_concept_id,year_of_birth,month_of_birth,day_of_birth,person_source_value
+1,0,1958,3,14,MRN-0001
+2,0,1971,11,2,MRN-0002
+3,0,1990,7,21,MRN-0003

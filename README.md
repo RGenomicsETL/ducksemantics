@@ -618,6 +618,8 @@ DBI::dbDisconnect(conn, shutdown = TRUE)
 - [Semantic relations](docs/semantic-relations.md) documents HPO,
   Monarch, literature, source-release, hypothesis and contribution
   contracts.
+- [Clinical data](docs/clinical-data.md) documents the FHIR and OMOP
+  SQL bindings and a FHIR REST server and client in SQL over ducknng.
 - [R package walkthrough](r/Rduckclinsemantics/README.md) exercises
   acceptance, rejection and release-cutoff behavior without model
   weights.

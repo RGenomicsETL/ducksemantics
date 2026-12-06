@@ -1,0 +1,5 @@
+measurement_id,person_id,measurement_concept_id,measurement_date,measurement_datetime,measurement_type_concept_id,value_as_number,value_as_concept_id,unit_concept_id,range_low,range_high,visit_occurrence_id,measurement_source_value,measurement_source_concept_id,unit_source_value
+201,1,2000000021,2024-02-10,2024-02-10 09:15:00,0,1.1,0,2000000031,0.6,1.2,1001,CREAT,0,mg/dL
+202,2,2000000022,2024-03-05,2024-03-05 10:00:00,0,7.2,0,2000000032,4.0,5.6,1002,HBA1C,0,%
+203,2,2000000021,2024-03-05,2024-03-05 10:00:00,0,0.9,0,2000000031,0.6,1.2,1002,CREAT,0,mg/dL
+204,3,0,2024-01-22,,0,98,0,0,,,,GLU,2000000051,mg/dL

@@ -1,0 +1,2 @@
+drug_exposure_id,person_id,drug_concept_id,drug_exposure_start_date,drug_exposure_end_date,drug_type_concept_id,quantity,days_supply,sig,route_concept_id,visit_occurrence_id,drug_source_value,drug_source_concept_id
+301,2,2000000041,2024-03-05,2024-04-04,0,30,30,1 tablet by mouth once daily with evening meal,0,1002,metformin ER 500,0
